@@ -1,0 +1,34 @@
+{{- $params := .Arg 0 -}}
+{{- $documentID := toString $params.documentID -}}
+{{- $templateID := toString $params.templateID -}}
+{{- $lang := or (toString $params.lang) "est" -}}
+
+{{- $getDocumentHtml := mkMap
+    "ErplyApi.Api.Post.getDocumentHtml" "getSalesDocumentActualReportsHTML"
+    "ErplyApi.Api.PostParam.getDocumentHtml.documentID" $documentID
+    "ErplyApi.Api.PostParam.getDocumentHtml.templateID" $templateID
+    "ErplyApi.Api.PostParam.getDocumentHtml.lang" $lang
+-}}
+
+{{- $calls := .Tools.AppData.Fetch $getDocumentHtml -}}
+{{- $response := $calls.ErplyApi.getDocumentHtml.Response -}}
+{{- $error := $calls.ErplyApi.getDocumentHtml.Error -}}
+{{- $html := ($response.Get "html").String -}}
+{{- if not $html -}}
+    {{- $html = ($response.Get "records.0.html").String -}}
+{{- end -}}
+
+{{- $ok := "1" -}}
+{{- if or (and $error (ne (toString $error) "")) (not $html) -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "documentID" $documentID
+    "templateID" $templateID
+    "lang" $lang
+    "error" (toString $error)
+    "html" $html
+    "response" (toString $response)
+)) -}}

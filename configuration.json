@@ -1,0 +1,17 @@
+  "app_configuration": {
+    "defaultClientCode": "100000",
+    "apiMode": "",
+    "cartMode": "",
+    "isCartBackupEnabled": false,
+    "autoSyncInterval": 3600,
+    "apiCallAttemptCount": 1,
+    "apiRetryWait": 2
+  },
+  "app_directory": "erply-client-signature",
+  "automat_api_endpoint": "https://template-engine-eu10.erply.com/api",
+  "client_code": "",
+  "enable_live_reload": true,
+  "extra_directories": [],
+  "port": 8080,
+  "session_key": ""
+}

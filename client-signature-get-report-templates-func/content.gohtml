@@ -1,0 +1,75 @@
+{{- $params := .Arg 0 -}}
+{{- $reportsApiBaseUrl := toString $params.reportsApiBaseUrl -}}
+{{- if or (not $reportsApiBaseUrl) (eq $reportsApiBaseUrl "<nil>") -}}
+    {{- $reportsApiBaseUrl = "https://ar1.erply.com/api/v3" -}}
+{{- end -}}
+{{- $authJwtEndpoint := toString $params.authJwtEndpoint -}}
+{{- if or (not $authJwtEndpoint) (eq $authJwtEndpoint "<nil>") -}}
+    {{- $authJwtEndpoint = "https://api-auth-eu.erply.com/v1/integrations/reports/jwt" -}}
+{{- end -}}
+
+{{- $jwtResponse := "" | dataLoad -}}
+{{- $jwtError := "" -}}
+{{- $jwtHttpCode := "" -}}
+{{- $reportsJwt := "" -}}
+{{- $getReportsJwt := mkMap
+    "CustomApi.Api.Get.getReportsJwt" $authJwtEndpoint
+    "CustomApi.Api.Header.getReportsJwt.<-clientCode" "Session.clientCode"
+    "CustomApi.Api.Header.getReportsJwt.<-sessionKey" "Session.sessionKey"
+-}}
+{{- $jwtCalls := .Tools.AppData.Fetch $getReportsJwt -}}
+{{- $jwtResponse = $jwtCalls.CustomApi.getReportsJwt.Response -}}
+{{- $jwtError = $jwtCalls.CustomApi.getReportsJwt.Error -}}
+{{- $jwtHttpCode = toString $jwtCalls.CustomApi.getReportsJwt.ResponseHttpCode -}}
+{{- if eq $jwtHttpCode "<nil>" -}}{{- $jwtHttpCode = "" -}}{{- end -}}
+{{- $reportsJwt = or
+    ($jwtResponse.Get "jwt").String
+    ($jwtResponse.Get "token").String
+    ($jwtResponse.Get "accessToken").String
+    ($jwtResponse.Get "data.jwt").String
+    ($jwtResponse.Get "data.token").String
+    ($jwtResponse.Get "records.0.jwt").String
+    ($jwtResponse.Get "records.0.token").String
+-}}
+
+{{- $templatesResponse := "" | dataLoad -}}
+{{- $templatesError := "" -}}
+{{- $templatesHttpCode := "" -}}
+{{- $templates := "" | dataLoad -}}
+{{- if $reportsJwt -}}
+    {{- $templatesEndpoint := printf "%s/templates" $reportsApiBaseUrl -}}
+    {{- $getTemplates := mkMap
+        "CustomApi.Api.Get.getTemplates" $templatesEndpoint
+        "CustomApi.Api.Header.getTemplates.Authorization" (printf "Bearer %s" $reportsJwt)
+        "CustomApi.Api.Header.getTemplates.Accept" "application/json"
+    -}}
+    {{- $templatesCalls := .Tools.AppData.Fetch $getTemplates -}}
+    {{- $templatesResponse = $templatesCalls.CustomApi.getTemplates.Response -}}
+    {{- $templatesError = $templatesCalls.CustomApi.getTemplates.Error -}}
+    {{- $templatesHttpCode = toString $templatesCalls.CustomApi.getTemplates.ResponseHttpCode -}}
+    {{- if eq $templatesHttpCode "<nil>" -}}{{- $templatesHttpCode = "" -}}{{- end -}}
+    {{- $templates = $templatesResponse.Get "response" -}}
+{{- end -}}
+
+{{- $recordsRaw := "[]" -}}
+{{- if $templates.Exists -}}
+    {{- $recordsRaw = $templates.Raw -}}
+{{- end -}}
+{{- if not $recordsRaw -}}{{- $recordsRaw = "[]" -}}{{- end -}}
+{{- $errorMessage := or
+    ($templatesResponse.Get "error").String
+    ($templatesResponse.Get "message").String
+    (toString $templatesError)
+    (toString $jwtError)
+-}}
+{{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "" -}}{{- end -}}
+{{- $ok := "0" -}}
+{{- if and $reportsJwt $templates.Exists -}}{{- $ok = "1" -}}{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "recordsRaw" $recordsRaw
+    "jwtHttpCode" $jwtHttpCode
+    "templatesHttpCode" $templatesHttpCode
+    "error" $errorMessage
+)) -}}

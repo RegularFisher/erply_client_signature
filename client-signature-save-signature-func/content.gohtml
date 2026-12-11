@@ -1,0 +1,312 @@
+{{- $params := .Arg 0 -}}
+{{- $invoiceID := toString $params.invoiceID -}}
+{{- $signatureDataUrl := toString $params.signatureDataUrl -}}
+{{- $signatureBase64 := toString $params.signatureBase64 -}}
+{{- $signatureDataUrlLength := toString (len $signatureDataUrl) -}}
+{{- $customerID := toString $params.customerID -}}
+{{- $contactPersonID := toString $params.contactPersonID -}}
+{{- $contactFirstName := toString $params.contactFirstName -}}
+{{- $contactLastName := toString $params.contactLastName -}}
+{{- if eq $contactPersonID "<nil>" -}}{{- $contactPersonID = "" -}}{{- end -}}
+{{- if eq $contactFirstName "<nil>" -}}{{- $contactFirstName = "" -}}{{- end -}}
+{{- if eq $contactLastName "<nil>" -}}{{- $contactLastName = "" -}}{{- end -}}
+{{- $contactFullName := printf "%s %s" $contactFirstName $contactLastName -}}
+{{- $signatureStorageMode := toString $params.signatureStorageMode -}}
+{{- if or (not $signatureStorageMode) (eq $signatureStorageMode "<nil>") -}}
+    {{- $signatureStorageMode = "fdr" -}}
+{{- end -}}
+{{- $useKvs := or (eq $signatureStorageMode "kvs") (eq $signatureStorageMode "both") -}}
+{{- $useFdr := or (eq $signatureStorageMode "fdr") (eq $signatureStorageMode "both") -}}
+{{- $fdrEndpoint := "https://api-fdr-eu.erply.com/v1/file/json" -}}
+{{- $fdrStorageDriver := "S3" -}}
+{{- $fdrSecurityKey := "CHANGE_THIS_FDR_SECURITY_KEY_32X" -}}
+{{- $timestamp := toString serverTime -}}
+{{- $topicId := "client-signatures" -}}
+{{- $existingDocument := mkMap
+    "ErplyApi.Api.Post.getExistingSalesDocument" "getSalesDocuments"
+    "ErplyApi.Api.PostParam.getExistingSalesDocument.ids" $invoiceID
+    "ErplyApi.Api.PostParam.getExistingSalesDocument.getRowsForAllInvoices" "1"
+-}}
+
+{{- $existingCalls := .Tools.AppData.Fetch $existingDocument -}}
+{{- $existingResponse := $existingCalls.ErplyApi.getExistingSalesDocument.Response -}}
+{{- $existingError := $existingCalls.ErplyApi.getExistingSalesDocument.Error -}}
+{{- if or (not $customerID) (eq $customerID "<nil>") -}}
+    {{- $customerID = ($existingResponse.Get "records.0.clientID").String -}}
+{{- end -}}
+{{- $existingBatchId := ($existingResponse.Get "records.0.attributes.#(attributeName==signature_kvs_batch_id).attributeValue").String -}}
+{{- $existingFdrKey := ($existingResponse.Get "records.0.attributes.#(attributeName==client_signature_fdr_key).attributeValue").String -}}
+{{- $customerGroupID := ($existingResponse.Get "records.0.clientGroupID").String -}}
+{{- if not $customerGroupID -}}
+    {{- $customerGroupID = ($existingResponse.Get "records.0.groupID").String -}}
+{{- end -}}
+{{- $customerResponse := "" | dataLoad -}}
+{{- $customerError := "" -}}
+{{- $customerIsBusiness := "0" -}}
+{{- if $customerID -}}
+    {{- $getBusinessCustomer := mkMap
+        "CRMApi.Api.Get.getBusinessCustomer" "v1/customers/businesses"
+        "CRMApi.Api.Query.getBusinessCustomer.ids" $customerID
+        "CRMApi.Api.Query.getBusinessCustomer.take" "1"
+    -}}
+
+    {{- $customerCalls := .Tools.AppData.Fetch $getBusinessCustomer -}}
+    {{- $customerResponse = $customerCalls.CRMApi.getBusinessCustomer.Response -}}
+    {{- $customerError = $customerCalls.CRMApi.getBusinessCustomer.Error -}}
+    {{- if or ($customerResponse.Get "0.id").String ($customerResponse.Get "records.0.id").String ($customerResponse.Get "data.0.id").String -}}
+        {{- $customerIsBusiness = "1" -}}
+    {{- end -}}
+    {{- if not $customerGroupID -}}
+        {{- $customerGroupID = ($customerResponse.Get "0.customerGroupId").String -}}
+        {{- if not $customerGroupID -}}
+            {{- $customerGroupID = ($customerResponse.Get "records.0.customerGroupId").String -}}
+        {{- end -}}
+        {{- if not $customerGroupID -}}
+            {{- $customerGroupID = ($customerResponse.Get "data.0.customerGroupId").String -}}
+        {{- end -}}
+    {{- end -}}
+{{- end -}}
+{{- $batchId := "" -}}
+{{- if $useKvs -}}
+    {{- $batchId = or $existingBatchId (printf "client-signature-%s-%s" $invoiceID $timestamp) -}}
+{{- end -}}
+{{- $signatureAction := "create" -}}
+{{- if or $existingBatchId $existingFdrKey -}}
+    {{- $signatureAction = "update" -}}
+{{- end -}}
+{{- $kvsResponse := "" | dataLoad -}}
+{{- $kvsError := "" -}}
+{{- $getKvsResponse := "" | dataLoad -}}
+{{- $getKvsError := "" -}}
+{{- if $useKvs -}}
+    {{- $saveSignature := mkMap
+        "KvsApi.Api.Post.saveSignature" "api/v1/dyn-entry/save"
+        "KvsApi.Api.Json.saveSignature.string.data.topicId" $topicId
+        "KvsApi.Api.Json.saveSignature.string.data.batchId" $batchId
+        "KvsApi.Api.Json.saveSignature.number.data.i1" $invoiceID
+        "KvsApi.Api.Json.saveSignature.integer.data.i2" $timestamp
+        "KvsApi.Api.Json.saveSignature.string.data.s1" "SIGNED"
+        "KvsApi.Api.Json.saveSignature.string.data.s2" $timestamp
+        "KvsApi.Api.Json.saveSignature.json.data.j1.signatureDataUrl" (toJson $signatureDataUrl)
+    -}}
+
+    {{- $kvsCalls := .Tools.AppData.Fetch $saveSignature -}}
+    {{- $kvsResponse = $kvsCalls.KvsApi.saveSignature.Response -}}
+    {{- $kvsError = $kvsCalls.KvsApi.saveSignature.Error -}}
+
+    {{- $getSignature := mkMap
+        "KvsApi.Api.Post.getSignature" "api/v1/dyn-entry/get"
+        "KvsApi.Api.Query.getSignature.topicId" $topicId
+        "KvsApi.Api.Query.getSignature.recordsOnPage" "1"
+        "KvsApi.Api.Query.getSignature.batchIds" $batchId
+    -}}
+
+    {{- $getKvsCalls := .Tools.AppData.Fetch $getSignature -}}
+    {{- $getKvsResponse = $getKvsCalls.KvsApi.getSignature.Response -}}
+    {{- $getKvsError = $getKvsCalls.KvsApi.getSignature.Error -}}
+{{- end -}}
+
+{{- $fdrFileName := printf "client-signature-%s-%s" $invoiceID $timestamp -}}
+{{- $fdrResponse := "" | dataLoad -}}
+{{- $fdrError := "" -}}
+{{- $fdrKey := "" -}}
+{{- $fdrFilename := "" -}}
+{{- $fdrUploadStatus := "SKIPPED" -}}
+{{- if $useFdr -}}
+    {{- $fdrUploadStatus = "FAILED" -}}
+    {{- if $signatureBase64 -}}
+        {{- $uploadFdrSignature := mkMap
+            "CustomApi.Api.Post.uploadSignatureToFdr" $fdrEndpoint
+            "CustomApi.Api.Query.uploadSignatureToFdr.storageDriver" $fdrStorageDriver
+            "CustomApi.Api.Header.uploadSignatureToFdr.<-clientCode" "Session.clientCode"
+            "CustomApi.Api.Header.uploadSignatureToFdr.<-sessionKey" "Session.sessionKey"
+            "CustomApi.Api.Header.uploadSignatureToFdr.securityKey" $fdrSecurityKey
+            "CustomApi.Api.Header.uploadSignatureToFdr.Content-Type" "application/json"
+            "CustomApi.Api.Json.uploadSignatureToFdr.string.name" $fdrFileName
+            "CustomApi.Api.Json.uploadSignatureToFdr.string.ext" "png"
+            "CustomApi.Api.Json.uploadSignatureToFdr.string.base64Data" $signatureBase64
+        -}}
+
+        {{- $fdrCalls := .Tools.AppData.Fetch $uploadFdrSignature -}}
+        {{- $fdrResponse = $fdrCalls.CustomApi.uploadSignatureToFdr.Response -}}
+        {{- $fdrError = $fdrCalls.CustomApi.uploadSignatureToFdr.Error -}}
+        {{- $fdrKey = ($fdrResponse.Get "key").String -}}
+        {{- $fdrFilename = ($fdrResponse.Get "filename").String -}}
+        {{- if and (not $fdrError) $fdrKey -}}
+            {{- $fdrUploadStatus = "STORED" -}}
+        {{- end -}}
+    {{- else -}}
+        {{- $fdrError = "Missing signatureBase64 payload for FDR upload" -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $contactCreateResponse := "" | dataLoad -}}
+{{- $contactCreateError := "" -}}
+{{- $contactCreateRequested := "0" -}}
+{{- $contactCreateSkipped := "0" -}}
+{{- if and (not $contactPersonID) $customerID (or $contactFirstName $contactLastName) -}}
+    {{- if and (eq $customerIsBusiness "1") $customerGroupID -}}
+        {{- $contactCreateRequested = "1" -}}
+        {{- $createContactPerson := mkMap
+            "CRMApi.Api.Post.createContactPerson" "v1/customers/individuals"
+            "CRMApi.Api.Json.createContactPerson.int.employerId" $customerID
+            "CRMApi.Api.Json.createContactPerson.int.customerGroupId" $customerGroupID
+            "CRMApi.Api.Json.createContactPerson.string.firstName" $contactFirstName
+            "CRMApi.Api.Json.createContactPerson.string.lastName" $contactLastName
+        -}}
+
+        {{- $contactCreateCalls := .Tools.AppData.Fetch $createContactPerson -}}
+        {{- $contactCreateResponse = $contactCreateCalls.CRMApi.createContactPerson.Response -}}
+        {{- $contactCreateError = $contactCreateCalls.CRMApi.createContactPerson.Error -}}
+        {{- if and (not $contactCreateError) ($contactCreateResponse.Get "id").Exists -}}
+            {{- $contactPersonID = ($contactCreateResponse.Get "id").String -}}
+        {{- end -}}
+    {{- else -}}
+        {{- $contactCreateSkipped = "1" -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $saveAttributes := mkMap
+    "ErplyApi.Api.Post.saveSalesDocument" "saveSalesDocument"
+    "ErplyApi.Api.PostParam.saveSalesDocument.id" $invoiceID
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName1" "signature_status"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType1" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue1" "SIGNED"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName2" "signature_kvs_topic"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType2" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue2" $topicId
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName3" "signature_kvs_batch_id"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType3" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue3" $batchId
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName4" "client_signature_signed_at"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType4" "int"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue4" $timestamp
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName5" "signature_storage_mode"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType5" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue5" $signatureStorageMode
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName6" "client_signature_fdr_key"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType6" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue6" $fdrKey
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName7" "client_signature_fdr_filename"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType7" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue7" $fdrFilename
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName8" "client_signature_fdr_storage_driver"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType8" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue8" $fdrStorageDriver
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName9" "client_signature_fdr_encrypted"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType9" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue9" "1"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName10" "client_signature_fdr_upload_status"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType10" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue10" $fdrUploadStatus
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName11" "client_signature_contact_person_id"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType11" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue11" $contactPersonID
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName12" "client_signature_contact_first_name"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType12" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue12" $contactFirstName
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName13" "client_signature_contact_last_name"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType13" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue13" $contactLastName
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName14" "client_signature_contact_full_name"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType14" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue14" $contactFullName
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName15" "client_signature_contact_customer_id"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType15" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue15" $customerID
+-}}
+
+{{- $attributeResponse := "" | dataLoad -}}
+{{- $attributeError := "" -}}
+{{- $contactReady := or $contactPersonID (and $contactFirstName $contactLastName (ne $contactCreateRequested "1")) -}}
+{{- if or $contactReady (ne $contactCreateRequested "1") -}}
+    {{- $attributeCalls := .Tools.AppData.Fetch $saveAttributes -}}
+    {{- $attributeResponse = $attributeCalls.ErplyApi.saveSalesDocument.Response -}}
+    {{- $attributeError = $attributeCalls.ErplyApi.saveSalesDocument.Error -}}
+{{- else -}}
+    {{- $attributeError = "Skipped saveSalesDocument because contact person was not created" -}}
+{{- end -}}
+
+{{- $readBack := mkMap
+    "ErplyApi.Api.Post.getSalesDocuments" "getSalesDocuments"
+    "ErplyApi.Api.PostParam.getSalesDocuments.ids" $invoiceID
+    "ErplyApi.Api.PostParam.getSalesDocuments.getRowsForAllInvoices" "1"
+-}}
+
+{{- $readCalls := .Tools.AppData.Fetch $readBack -}}
+{{- $readResponse := $readCalls.ErplyApi.getSalesDocuments.Response -}}
+{{- $readError := $readCalls.ErplyApi.getSalesDocuments.Error -}}
+{{- $readSignatureStatus := $readResponse.Get "records.0.attributes.#(attributeName==signature_status).attributeValue" -}}
+{{- $readBatchId := $readResponse.Get "records.0.attributes.#(attributeName==signature_kvs_batch_id).attributeValue" -}}
+{{- $readStorageMode := $readResponse.Get "records.0.attributes.#(attributeName==signature_storage_mode).attributeValue" -}}
+{{- $readFdrKey := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_fdr_key).attributeValue" -}}
+{{- $readFdrFilename := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_fdr_filename).attributeValue" -}}
+{{- $readFdrStorageDriver := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_fdr_storage_driver).attributeValue" -}}
+{{- $readFdrUploadStatus := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_fdr_upload_status).attributeValue" -}}
+{{- $readContactPersonID := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_contact_person_id).attributeValue" -}}
+{{- $readContactFullName := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_contact_full_name).attributeValue" -}}
+
+{{- $ok := "1" -}}
+{{- if or (and $existingError (ne (toString $existingError) "")) (and $attributeError (ne (toString $attributeError) "")) (and $readError (ne (toString $readError) "")) -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+{{- if and $useKvs (or (and $kvsError (ne (toString $kvsError) "")) (and $getKvsError (ne (toString $getKvsError) ""))) -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+{{- if and $useFdr (or (and $fdrError (ne (toString $fdrError) "")) (not $fdrKey)) -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+{{- if and (eq $contactCreateRequested "1") (or (and $contactCreateError (ne (toString $contactCreateError) "")) (not $contactPersonID)) -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+
+{{- $result := mkAnyMap
+    "ok" $ok
+    "invoiceID" $invoiceID
+    "topicId" $topicId
+    "batchId" $batchId
+    "signedAt" $timestamp
+    "signatureStorageMode" $signatureStorageMode
+    "signatureDataUrlLength" $signatureDataUrlLength
+    "signatureBase64Length" (toString (len $signatureBase64))
+    "customerID" $customerID
+    "customerIsBusiness" $customerIsBusiness
+    "customerGroupID" $customerGroupID
+    "customerError" (toString $customerError)
+    "customerResponse" (toString $customerResponse)
+    "contactCreateRequested" $contactCreateRequested
+    "contactCreateSkipped" $contactCreateSkipped
+    "contactCreateError" (toString $contactCreateError)
+    "contactCreateResponse" (toString $contactCreateResponse)
+    "contactPersonID" $contactPersonID
+    "contactFirstName" $contactFirstName
+    "contactLastName" $contactLastName
+    "contactFullName" $contactFullName
+    "existingError" (toString $existingError)
+    "signatureAction" $signatureAction
+    "kvsError" (toString $kvsError)
+    "getKvsError" (toString $getKvsError)
+    "fdrEndpoint" $fdrEndpoint
+    "fdrStorageDriver" $fdrStorageDriver
+    "fdrUploadStatus" $fdrUploadStatus
+    "fdrError" (toString $fdrError)
+    "fdrKey" $fdrKey
+    "fdrFilename" $fdrFilename
+    "fdrResponse" (toString $fdrResponse)
+    "attributeError" (toString $attributeError)
+    "readError" (toString $readError)
+    "kvsRecordId" (toString ($getKvsResponse.Get "data.0.id"))
+    "kvsReadBatchId" (toString ($getKvsResponse.Get "data.0.batchId"))
+    "kvsSignatureStored" (toString ($getKvsResponse.Get "data.0.j1.signatureDataUrl").Exists)
+    "attributeStatusReadBack" (toString $readSignatureStatus)
+    "attributeBatchIdReadBack" (toString $readBatchId)
+    "attributeStorageModeReadBack" (toString $readStorageMode)
+    "attributeFdrKeyReadBack" (toString $readFdrKey)
+    "attributeFdrFilenameReadBack" (toString $readFdrFilename)
+    "attributeFdrStorageDriverReadBack" (toString $readFdrStorageDriver)
+    "attributeFdrUploadStatusReadBack" (toString $readFdrUploadStatus)
+    "attributeContactPersonIDReadBack" (toString $readContactPersonID)
+    "attributeContactFullNameReadBack" (toString $readContactFullName)
+-}}
+
+{{- .Return (toJson $result) -}}

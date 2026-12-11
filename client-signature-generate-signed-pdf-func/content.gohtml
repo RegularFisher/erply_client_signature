@@ -1,0 +1,258 @@
+{{- $params := .Arg 0 -}}
+{{- $documentID := toString $params.documentID -}}
+{{- $templateID := toString $params.templateID -}}
+{{- $allowUnsigned := eq (toString $params.allowUnsigned) "1" -}}
+{{- $lang := toString $params.lang -}}
+{{- if or (not $lang) (eq $lang "<nil>") -}}
+    {{- $lang = "est" -}}
+{{- end -}}
+{{- $dataContentType := toString $params.dataContentType -}}
+{{- if or (not $dataContentType) (eq $dataContentType "<nil>") -}}
+    {{- $dataContentType = "HTML" -}}
+{{- end -}}
+{{- $reportsApiBaseUrl := toString $params.reportsApiBaseUrl -}}
+{{- if or (not $reportsApiBaseUrl) (eq $reportsApiBaseUrl "<nil>") -}}
+    {{- $reportsApiBaseUrl = "https://ar1.erply.com/api/v3" -}}
+{{- end -}}
+{{- $authJwtEndpoint := toString $params.authJwtEndpoint -}}
+{{- if or (not $authJwtEndpoint) (eq $authJwtEndpoint "<nil>") -}}
+    {{- $authJwtEndpoint = "https://api-auth-eu.erply.com/v1/integrations/reports/jwt" -}}
+{{- end -}}
+{{- $fdrStorageDriver := "S3" -}}
+{{- $fdrSecurityKey := "CHANGE_THIS_FDR_SECURITY_KEY_32X" -}}
+{{- $signatureFieldName := "client_signature_image_data_url" -}}
+
+{{- $getDocument := mkMap
+    "ErplyApi.Api.Post.getSalesDocument" "getSalesDocuments"
+    "ErplyApi.Api.PostParam.getSalesDocument.ids" $documentID
+    "ErplyApi.Api.PostParam.getSalesDocument.getRowsForAllInvoices" "1"
+-}}
+{{- $documentCalls := .Tools.AppData.Fetch $getDocument -}}
+{{- $documentResponse := $documentCalls.ErplyApi.getSalesDocument.Response -}}
+{{- $documentError := $documentCalls.ErplyApi.getSalesDocument.Error -}}
+{{- $documentRecord := $documentResponse.Get "records.0" -}}
+{{- $actualDocumentID := or ($documentRecord.Get "id").String ($documentRecord.Get "invoiceID").String -}}
+{{- if and $documentRecord.Exists (ne (toString $actualDocumentID) (toString $documentID)) -}}
+    {{- $documentRecord = "" | dataLoad -}}
+{{- end -}}
+{{- $fdrKey := ($documentRecord.Get "attributes.#(attributeName==client_signature_fdr_key).attributeValue").String -}}
+{{- $fdrUploadStatus := ($documentRecord.Get "attributes.#(attributeName==client_signature_fdr_upload_status).attributeValue").String -}}
+{{- $contactPersonID := ($documentRecord.Get "attributes.#(attributeName==client_signature_contact_person_id).attributeValue").String -}}
+{{- $contactFirstName := ($documentRecord.Get "attributes.#(attributeName==client_signature_contact_first_name).attributeValue").String -}}
+{{- $contactLastName := ($documentRecord.Get "attributes.#(attributeName==client_signature_contact_last_name).attributeValue").String -}}
+{{- $contactFullName := ($documentRecord.Get "attributes.#(attributeName==client_signature_contact_full_name).attributeValue").String -}}
+{{- $contactCustomerID := ($documentRecord.Get "attributes.#(attributeName==client_signature_contact_customer_id).attributeValue").String -}}
+{{- $kvsTopic := or ($documentRecord.Get "attributes.#(attributeName==signature_kvs_topic).attributeValue").String "client-signatures" -}}
+{{- $kvsBatchId := ($documentRecord.Get "attributes.#(attributeName==signature_kvs_batch_id).attributeValue").String -}}
+
+{{- $signatureDataUrl := "" -}}
+{{- $fdrDataResponse := "" | dataLoad -}}
+{{- $fdrDataError := "" -}}
+{{- if $fdrKey -}}
+    {{- $fdrDataEndpoint := printf "https://api-fdr-eu.erply.com/v1/file/%s/data" $fdrKey -}}
+    {{- $getFdrSignature := mkMap
+        "CustomApi.Api.Get.getFdrSignature" $fdrDataEndpoint
+        "CustomApi.Api.Query.getFdrSignature.storageDriver" $fdrStorageDriver
+        "CustomApi.Api.Header.getFdrSignature.<-clientCode" "Session.clientCode"
+        "CustomApi.Api.Header.getFdrSignature.<-sessionKey" "Session.sessionKey"
+        "CustomApi.Api.Header.getFdrSignature.securityKey" $fdrSecurityKey
+    -}}
+    {{- $fdrDataCalls := .Tools.AppData.Fetch $getFdrSignature -}}
+    {{- $fdrDataResponse = $fdrDataCalls.CustomApi.getFdrSignature.Response -}}
+    {{- $fdrDataError = $fdrDataCalls.CustomApi.getFdrSignature.Error -}}
+    {{- $signatureBase64FromFdr := or ($fdrDataResponse.Get "data").String ($fdrDataResponse.Get "base64Data").String ($fdrDataResponse.Get "file.data").String ($fdrDataResponse.Get "file.base64Data").String -}}
+    {{- if $signatureBase64FromFdr -}}
+        {{- if containsStr $signatureBase64FromFdr "data:image/" -}}
+            {{- $signatureDataUrl = $signatureBase64FromFdr -}}
+        {{- else -}}
+            {{- $signatureDataUrl = printf "data:image/png;base64,%s" $signatureBase64FromFdr -}}
+        {{- end -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $kvsSignatureRaw := "" -}}
+{{- $kvsSignatureResult := jsonResult "{}" "" -}}
+{{- if and (not $signatureDataUrl) $kvsBatchId -}}
+    {{- $kvsSignatureRaw = .Tools.Func "client-signature-get-signature-func"
+        (mkAnyMap
+            "topicId" $kvsTopic
+            "batchId" $kvsBatchId
+        )
+    -}}
+    {{- $kvsSignatureResult = jsonResult $kvsSignatureRaw "" -}}
+    {{- $signatureDataUrl = ($kvsSignatureResult.Get "signatureDataUrl").String -}}
+{{- end -}}
+
+{{- $getDataset := mkMap
+    "ErplyApi.Api.Post.getActualReportsDataset" "getSalesDocumentActualReportsDataset"
+    "ErplyApi.Api.PostParam.getActualReportsDataset.salesDocumentID" $documentID
+    "ErplyApi.Api.PostParam.getActualReportsDataset.dataContentType" $dataContentType
+    "ErplyApi.Api.PostParam.getActualReportsDataset.lang" $lang
+-}}
+{{- $datasetCalls := .Tools.AppData.Fetch $getDataset -}}
+{{- $datasetResponse := $datasetCalls.ErplyApi.getActualReportsDataset.Response -}}
+{{- $datasetError := $datasetCalls.ErplyApi.getActualReportsDataset.Error -}}
+{{- $datasetRecord := $datasetResponse.Get "records.0" -}}
+{{- if not $datasetRecord.Exists -}}
+    {{- $datasetRecord = $datasetResponse.Get "dataset" -}}
+{{- end -}}
+{{- if not $datasetRecord.Exists -}}
+    {{- $datasetRecord = $datasetResponse -}}
+{{- end -}}
+
+{{- $datasetJson := $datasetRecord.Raw -}}
+{{- if not $datasetJson -}}
+    {{- $datasetJson = toString $datasetRecord -}}
+{{- end -}}
+{{- $augmentedDatasetJson := $datasetJson -}}
+{{- if $augmentedDatasetJson -}}
+    {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson $signatureFieldName $signatureDataUrl -}}
+    {{- if $signatureDataUrl -}}
+        {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_signed" "1" -}}
+    {{- else -}}
+        {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_signed" "0" -}}
+    {{- end -}}
+    {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_contact_person_id" $contactPersonID -}}
+    {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_contact_first_name" $contactFirstName -}}
+    {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_contact_last_name" $contactLastName -}}
+    {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_contact_full_name" $contactFullName -}}
+    {{- $augmentedDatasetJson = jsonSet $augmentedDatasetJson "client_signature_contact_customer_id" $contactCustomerID -}}
+{{- end -}}
+
+{{- $jwtResponse := "" | dataLoad -}}
+{{- $jwtError := "" -}}
+{{- $reportsJwt := "" -}}
+{{- if and $templateID $augmentedDatasetJson -}}
+    {{- $getReportsJwt := mkMap
+        "CustomApi.Api.Get.getReportsJwt" $authJwtEndpoint
+        "CustomApi.Api.Header.getReportsJwt.<-clientCode" "Session.clientCode"
+        "CustomApi.Api.Header.getReportsJwt.<-sessionKey" "Session.sessionKey"
+    -}}
+    {{- $jwtCalls := .Tools.AppData.Fetch $getReportsJwt -}}
+    {{- $jwtResponse = $jwtCalls.CustomApi.getReportsJwt.Response -}}
+    {{- $jwtError = $jwtCalls.CustomApi.getReportsJwt.Error -}}
+    {{- $reportsJwt = or ($jwtResponse.Get "jwt").String ($jwtResponse.Get "token").String ($jwtResponse.Get "accessToken").String ($jwtResponse.Get "data.jwt").String ($jwtResponse.Get "data.token").String ($jwtResponse.Get "records.0.jwt").String ($jwtResponse.Get "records.0.token").String -}}
+{{- end -}}
+
+{{- $pdfResponse := "" | dataLoad -}}
+{{- $pdfError := "" -}}
+{{- $pdfBase64 := "" -}}
+{{- $pdfHttpCode := "" -}}
+{{- $pdfErrorMessage := "" -}}
+{{- $pdfResponseDebug := "" -}}
+{{- if and $reportsJwt $augmentedDatasetJson -}}
+    {{- $mergeEndpoint := printf "%s/templates/%s/output" $reportsApiBaseUrl $templateID -}}
+    {{- $mergeSignedPdf := mkMap
+        "CustomApi.Api.Post.mergeSignedPdf" $mergeEndpoint
+        "CustomApi.Api.Query.mergeSignedPdf.name" (printf "waybill-%s-signed" $documentID)
+        "CustomApi.Api.Query.mergeSignedPdf.format" "pdf"
+        "CustomApi.Api.Query.mergeSignedPdf.output" "base64"
+        "CustomApi.Api.Header.mergeSignedPdf.Authorization" (printf "Bearer %s" $reportsJwt)
+        "CustomApi.Api.Header.mergeSignedPdf.Accept" "application/json"
+        "CustomApi.Api.Header.mergeSignedPdf.Content-Type" "application/json"
+        "CustomApi.Api.Json.mergeSignedPdf.json." $augmentedDatasetJson
+    -}}
+    {{- $pdfCalls := .Tools.AppData.Fetch $mergeSignedPdf -}}
+    {{- $pdfResponse = $pdfCalls.CustomApi.mergeSignedPdf.Response -}}
+    {{- $pdfError = $pdfCalls.CustomApi.mergeSignedPdf.Error -}}
+    {{- $pdfHttpCode = toString $pdfCalls.CustomApi.mergeSignedPdf.ResponseHttpCode -}}
+    {{- if eq $pdfHttpCode "<nil>" -}}{{- $pdfHttpCode = "" -}}{{- end -}}
+    {{- $pdfResponseParsed := jsonResult (toString $pdfResponse) "" -}}
+    {{- $pdfBase64 = or
+        ($pdfResponse.Get "response").String
+        ($pdfResponse.Get "body.response").String
+        ($pdfResponse.Get "data.response").String
+        ($pdfResponse.Get "result.response").String
+        ($pdfResponse.Get "data").String
+        ($pdfResponse.Get "document").String
+        ($pdfResponseParsed.Get "response").String
+        ($pdfResponseParsed.Get "body.response").String
+        ($pdfResponseParsed.Get "data.response").String
+        ($pdfResponseParsed.Get "result.response").String
+        ($pdfResponseParsed.Get "data").String
+        ($pdfResponseParsed.Get "document").String
+    -}}
+    {{- $pdfErrorMessage = or
+        ($pdfResponse.Get "message").String
+        ($pdfResponse.Get "error.message").String
+        ($pdfResponse.Get "error").String
+        ($pdfResponse.Get "errors.0.detail").String
+        ($pdfResponse.Get "errors.0.message").String
+        ($pdfResponse.Get "body.message").String
+        ($pdfResponse.Get "body.error.message").String
+        ($pdfResponseParsed.Get "message").String
+        ($pdfResponseParsed.Get "error.message").String
+        ($pdfResponseParsed.Get "error").String
+        ($pdfResponseParsed.Get "errors.0.detail").String
+        ($pdfResponseParsed.Get "errors.0.message").String
+        ($pdfResponseParsed.Get "body.message").String
+        ($pdfResponseParsed.Get "body.error.message").String
+        (toString $pdfError)
+    -}}
+    {{- if eq $pdfErrorMessage "<nil>" -}}{{- $pdfErrorMessage = "" -}}{{- end -}}
+    {{- if and $pdfHttpCode (ne $pdfHttpCode "200") -}}
+        {{- if $pdfErrorMessage -}}
+            {{- $pdfErrorMessage = printf "HTTP %s: %s" $pdfHttpCode $pdfErrorMessage -}}
+        {{- else -}}
+            {{- $pdfErrorMessage = printf "HTTP %s" $pdfHttpCode -}}
+        {{- end -}}
+    {{- end -}}
+    {{- if not $pdfBase64 -}}
+        {{- $pdfResponseDebug = toString $pdfResponse -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $errorCode := "" -}}
+{{- if not $documentRecord.Exists -}}
+    {{- $errorCode = "DOCUMENT_NOT_FOUND" -}}
+{{- else if not $templateID -}}
+    {{- $errorCode = "TEMPLATE_NOT_CONFIGURED" -}}
+{{- else if and (not $allowUnsigned) (not $signatureDataUrl) -}}
+    {{- $errorCode = "SIGNATURE_MISSING" -}}
+{{- else if not $augmentedDatasetJson -}}
+    {{- $errorCode = "DATASET_FAILED" -}}
+{{- else if not $reportsJwt -}}
+    {{- $errorCode = "REPORTS_AUTH_FAILED" -}}
+{{- else if not $pdfBase64 -}}
+    {{- $errorCode = "PDF_OUTPUT_FAILED" -}}
+{{- end -}}
+{{- $ok := "1" -}}
+{{- if $errorCode -}}{{- $ok = "0" -}}{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "errorCode" $errorCode
+    "documentID" $documentID
+    "templateID" $templateID
+    "lang" $lang
+    "allowUnsigned" (toString $allowUnsigned)
+    "documentSigned" (toString (ne $signatureDataUrl ""))
+    "signatureFieldName" $signatureFieldName
+    "contactPersonID" $contactPersonID
+    "contactFirstName" $contactFirstName
+    "contactLastName" $contactLastName
+    "contactFullName" $contactFullName
+    "contactCustomerID" $contactCustomerID
+    "fdrKey" $fdrKey
+    "fdrUploadStatus" $fdrUploadStatus
+    "fdrStorageDriver" $fdrStorageDriver
+    "fdrDataError" (toString $fdrDataError)
+    "signatureDataUrlPresent" (toString (ne $signatureDataUrl ""))
+    "signatureDataUrlLength" (toString (len $signatureDataUrl))
+    "kvsBatchId" $kvsBatchId
+    "kvsFallbackUsed" (toString (and (not $fdrKey) $kvsBatchId))
+    "datasetError" (toString $datasetError)
+    "datasetPresent" (toString $datasetRecord.Exists)
+    "augmentedDatasetLength" (toString (len $augmentedDatasetJson))
+    "authJwtEndpoint" $authJwtEndpoint
+    "jwtError" (toString $jwtError)
+    "jwtPresent" (toString (ne $reportsJwt ""))
+    "reportsApiBaseUrl" $reportsApiBaseUrl
+    "pdfError" (toString $pdfError)
+    "pdfHttpCode" $pdfHttpCode
+    "pdfErrorMessage" $pdfErrorMessage
+    "pdfBase64" $pdfBase64
+    "pdfBase64Length" (toString (len $pdfBase64))
+    "pdfResponse" $pdfResponseDebug
+    "documentError" (toString $documentError)
+)) -}}

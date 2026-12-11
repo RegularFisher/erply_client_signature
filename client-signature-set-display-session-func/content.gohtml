@@ -1,0 +1,54 @@
+{{- $params := .Arg 0 -}}
+{{- $topicId := "client-signature-display-session" -}}
+{{- $batchId := "active" -}}
+{{- $invoiceID := toString $params.invoiceID -}}
+{{- $status := or (toString $params.status) "IDLE" -}}
+{{- $customerID := toString $params.customerID -}}
+{{- $contactPersonID := toString $params.contactPersonID -}}
+{{- $contactFirstName := toString $params.contactFirstName -}}
+{{- $contactLastName := toString $params.contactLastName -}}
+{{- if eq $customerID "<nil>" -}}{{- $customerID = "" -}}{{- end -}}
+{{- if eq $contactPersonID "<nil>" -}}{{- $contactPersonID = "" -}}{{- end -}}
+{{- if eq $contactFirstName "<nil>" -}}{{- $contactFirstName = "" -}}{{- end -}}
+{{- if eq $contactLastName "<nil>" -}}{{- $contactLastName = "" -}}{{- end -}}
+{{- $timestamp := toString serverTime -}}
+
+{{- $saveSession := mkMap
+    "KvsApi.Api.Post.saveDisplaySession" "api/v1/dyn-entry/save"
+    "KvsApi.Api.Json.saveDisplaySession.string.data.topicId" $topicId
+    "KvsApi.Api.Json.saveDisplaySession.string.data.batchId" $batchId
+    "KvsApi.Api.Json.saveDisplaySession.string.data.s1" $status
+    "KvsApi.Api.Json.saveDisplaySession.string.data.s2" $timestamp
+    "KvsApi.Api.Json.saveDisplaySession.integer.data.i2" $timestamp
+    "KvsApi.Api.Json.saveDisplaySession.json.data.j1.customerID" (toJson $customerID)
+    "KvsApi.Api.Json.saveDisplaySession.json.data.j1.contactPersonID" (toJson $contactPersonID)
+    "KvsApi.Api.Json.saveDisplaySession.json.data.j1.contactFirstName" (toJson $contactFirstName)
+    "KvsApi.Api.Json.saveDisplaySession.json.data.j1.contactLastName" (toJson $contactLastName)
+-}}
+{{- if $invoiceID -}}
+    {{- $saveSession = setMapValue $saveSession "KvsApi.Api.Json.saveDisplaySession.number.data.i1" $invoiceID -}}
+{{- end -}}
+
+{{- $calls := .Tools.AppData.Fetch $saveSession -}}
+{{- $response := $calls.KvsApi.saveDisplaySession.Response -}}
+{{- $error := $calls.KvsApi.saveDisplaySession.Error -}}
+
+{{- $ok := "1" -}}
+{{- if and $error (ne (toString $error) "") -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "topicId" $topicId
+    "batchId" $batchId
+    "status" $status
+    "invoiceID" $invoiceID
+    "customerID" $customerID
+    "contactPersonID" $contactPersonID
+    "contactFirstName" $contactFirstName
+    "contactLastName" $contactLastName
+    "updatedAt" $timestamp
+    "error" (toString $error)
+    "response" (toString $response)
+)) -}}

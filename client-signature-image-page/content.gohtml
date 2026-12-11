@@ -1,0 +1,59 @@
+{{- $invoiceID := toString .Data.Parameters.invoiceID -}}
+{{- $token := toString .Data.Parameters.token -}}
+{{- $topicId := "client-signatures" -}}
+{{- $batchId := "" -}}
+{{- $signatureDataUrl := "" -}}
+{{- $storedToken := "" -}}
+{{- $errorText := "" -}}
+
+{{- if and $invoiceID $token -}}
+    {{- $document := mkMap
+        "ErplyApi.Api.Post.getSalesDocument" "getSalesDocuments"
+        "ErplyApi.Api.PostParam.getSalesDocument.ids" $invoiceID
+        "ErplyApi.Api.PostParam.getSalesDocument.getRowsForAllInvoices" "1"
+    -}}
+    {{- $documentCalls := .Tools.AppData.Fetch $document -}}
+    {{- $documentResponse := $documentCalls.ErplyApi.getSalesDocument.Response -}}
+    {{- $documentError := $documentCalls.ErplyApi.getSalesDocument.Error -}}
+    {{- if and $documentError (ne (toString $documentError) "" ) -}}
+        {{- $errorText = "document error" -}}
+    {{- else -}}
+        {{- $topicId = or ($documentResponse.Get "records.0.attributes.#(attributeName==signature_kvs_topic).attributeValue").String "client-signatures" -}}
+        {{- $batchId = ($documentResponse.Get "records.0.attributes.#(attributeName==signature_kvs_batch_id).attributeValue").String -}}
+    {{- end -}}
+
+    {{- if $batchId -}}
+        {{- $getSignature := mkMap
+            "KvsApi.Api.Post.getSignature" "api/v1/dyn-entry/get"
+            "KvsApi.Api.Query.getSignature.topicId" $topicId
+            "KvsApi.Api.Query.getSignature.recordsOnPage" "1"
+            "KvsApi.Api.Query.getSignature.batchIds" $batchId
+        -}}
+        {{- $signatureCalls := .Tools.AppData.Fetch $getSignature -}}
+        {{- $signatureResponse := $signatureCalls.KvsApi.getSignature.Response -}}
+        {{- $signatureError := $signatureCalls.KvsApi.getSignature.Error -}}
+        {{- if and $signatureError (ne (toString $signatureError) "" ) -}}
+            {{- $errorText = "signature error" -}}
+        {{- else -}}
+            {{- $signatureDataUrl = ($signatureResponse.Get "data.0.j1.signatureDataUrl").String -}}
+            {{- $storedToken = ($signatureResponse.Get "data.0.j1.signatureAccessToken").String -}}
+        {{- end -}}
+    {{- else if not $errorText -}}
+        {{- $errorText = "signature link missing" -}}
+    {{- end -}}
+{{- else -}}
+    {{- $errorText = "parameters missing" -}}
+{{- end -}}
+
+{{- if and $signatureDataUrl $storedToken (eq $storedToken $token) -}}
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220" viewBox="0 0 640 220">
+    <rect width="640" height="220" fill="white" fill-opacity="0"/>
+    <image href="{{ $signatureDataUrl }}" x="0" y="0" width="640" height="220" preserveAspectRatio="xMidYMid meet"/>
+</svg>
+{{- else -}}
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220" viewBox="0 0 640 220">
+    <rect width="640" height="220" fill="white" fill-opacity="0"/>
+    <text x="12" y="32" font-family="Arial, sans-serif" font-size="18" fill="#991b1b">Signature image unavailable</text>
+    <text x="12" y="58" font-family="Arial, sans-serif" font-size="13" fill="#991b1b">{{ if $errorText }}{{ $errorText }}{{ else }}token mismatch{{ end }}</text>
+</svg>
+{{- end -}}

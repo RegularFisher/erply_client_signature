@@ -1,0 +1,270 @@
+{{- $params := .Arg 0 -}}
+{{- $invoiceID := trimSpace (toString $params.invoiceID) -}}
+{{- $invoiceNumber := trimSpace (toString $params.invoiceNumber) -}}
+{{- $customerID := trimSpace (toString $params.customerID) -}}
+{{- $customerName := trimSpace (toString $params.customerName) -}}
+{{- $invoiceTemplateID := trimSpace (toString $params.invoiceTemplateID) -}}
+{{- $recipientEmail := trimSpace (toString $params.recipientEmail) -}}
+{{- $senderMailbox := trimSpace (toString $params.senderMailbox) -}}
+{{- $senderName := trimSpace (toString $params.senderName) -}}
+{{- $replyToEmail := trimSpace (toString $params.replyToEmail) -}}
+{{- $subject := trimSpace (toString $params.subject) -}}
+{{- $message := trimSpace (toString $params.message) -}}
+{{- $requestID := trimSpace (toString $params.requestID) -}}
+{{- $waybillPdfBase64 := trimSpace (toString $params.waybillPdfBase64) -}}
+{{- $waybillFdrKey := trimSpace (toString $params.waybillFdrKey) -}}
+{{- $waybillFdrFilename := trimSpace (toString $params.waybillFdrFilename) -}}
+{{- $waybillFdrStorageDriver := trimSpace (toString $params.waybillFdrStorageDriver) -}}
+{{- $emsApiBaseUrl := trimSpace (toString $params.emsApiBaseUrl) -}}
+
+{{- if eq $invoiceID "<nil>" -}}{{- $invoiceID = "" -}}{{- end -}}
+{{- if eq $invoiceNumber "<nil>" -}}{{- $invoiceNumber = "" -}}{{- end -}}
+{{- if eq $customerID "<nil>" -}}{{- $customerID = "" -}}{{- end -}}
+{{- if eq $customerName "<nil>" -}}{{- $customerName = "" -}}{{- end -}}
+{{- if eq $invoiceTemplateID "<nil>" -}}{{- $invoiceTemplateID = "" -}}{{- end -}}
+{{- if eq $recipientEmail "<nil>" -}}{{- $recipientEmail = "" -}}{{- end -}}
+{{- if eq $senderMailbox "<nil>" -}}{{- $senderMailbox = "" -}}{{- end -}}
+{{- if eq $senderName "<nil>" -}}{{- $senderName = "" -}}{{- end -}}
+{{- if eq $replyToEmail "<nil>" -}}{{- $replyToEmail = "" -}}{{- end -}}
+{{- if eq $subject "<nil>" -}}{{- $subject = "" -}}{{- end -}}
+{{- if eq $message "<nil>" -}}{{- $message = "" -}}{{- end -}}
+{{- if eq $requestID "<nil>" -}}{{- $requestID = "" -}}{{- end -}}
+{{- if eq $waybillPdfBase64 "<nil>" -}}{{- $waybillPdfBase64 = "" -}}{{- end -}}
+{{- if eq $waybillFdrKey "<nil>" -}}{{- $waybillFdrKey = "" -}}{{- end -}}
+{{- if eq $waybillFdrFilename "<nil>" -}}{{- $waybillFdrFilename = "" -}}{{- end -}}
+{{- if or (not $waybillFdrStorageDriver) (eq $waybillFdrStorageDriver "<nil>") -}}{{- $waybillFdrStorageDriver = "S3" -}}{{- end -}}
+{{- if eq $emsApiBaseUrl "<nil>" -}}{{- $emsApiBaseUrl = "" -}}{{- end -}}
+{{- if not $requestID -}}{{- $requestID = uuid -}}{{- end -}}
+{{- $uniqueKey := printf "client-signature-koond-%s-%s" $invoiceID $requestID -}}
+
+{{- $waybillStorageError := "" -}}
+{{- if and (not $waybillPdfBase64) $waybillFdrKey -}}
+    {{- $storedWaybillRaw := .Tools.Func "client-signature-koond-pdf-storage-func"
+        (mkAnyMap
+            "action" "load"
+            "invoiceID" $invoiceID
+            "fdrKey" $waybillFdrKey
+            "fdrFilename" $waybillFdrFilename
+            "fdrStorageDriver" $waybillFdrStorageDriver
+        )
+    -}}
+    {{- $storedWaybillResult := jsonResult $storedWaybillRaw "" -}}
+    {{- $waybillPdfBase64 = ($storedWaybillResult.Get "pdfBase64").String -}}
+    {{- $waybillStorageError = ($storedWaybillResult.Get "error").String -}}
+{{- end -}}
+
+{{- $validationError := "" -}}
+{{- if not $invoiceID -}}
+    {{- $validationError = "Consolidated invoice ID is missing." -}}
+{{- else if not $invoiceTemplateID -}}
+    {{- $validationError = "Invoice template is not selected." -}}
+{{- else if or (not $recipientEmail) (not (containsStr $recipientEmail "@")) -}}
+    {{- $validationError = "Recipient email address is invalid." -}}
+{{- else if not $senderMailbox -}}
+    {{- $validationError = "Sender mailbox is not selected." -}}
+{{- else if or (not $replyToEmail) (not (containsStr $replyToEmail "@")) -}}
+    {{- $validationError = "Zone sender / reply-to email address is invalid." -}}
+{{- else if not $subject -}}
+    {{- $validationError = "Email subject is missing." -}}
+{{- else if not $message -}}
+    {{- $validationError = "Email message is missing." -}}
+{{- else if not $waybillPdfBase64 -}}
+    {{- $validationError = or $waybillStorageError "Combined waybill PDF is missing." -}}
+{{- end -}}
+
+{{- $invoicePdfResult := jsonResult "{}" "" -}}
+{{- $invoicePdfBase64 := "" -}}
+{{- $invoicePdfErrorCode := "" -}}
+{{- $invoicePdfErrorMessage := "" -}}
+{{- if not $validationError -}}
+    {{- $invoicePdfRaw := .Tools.Func "client-signature-generate-signed-pdf-func"
+        (mkAnyMap
+            "documentID" $invoiceID
+            "templateID" $invoiceTemplateID
+            "lang" "est"
+            "allowUnsigned" "1"
+        )
+    -}}
+    {{- $invoicePdfResult = jsonResult $invoicePdfRaw "" -}}
+    {{- $invoicePdfOkValue := ($invoicePdfResult.Get "ok").String -}}
+    {{- $invoicePdfSucceeded := or ($invoicePdfResult.Get "ok").Bool (eq $invoicePdfOkValue "1") (eq $invoicePdfOkValue "true") -}}
+    {{- $invoicePdfBase64 = ($invoicePdfResult.Get "pdfBase64").String -}}
+    {{- $invoicePdfErrorCode = ($invoicePdfResult.Get "errorCode").String -}}
+    {{- $invoicePdfErrorMessage = ($invoicePdfResult.Get "pdfErrorMessage").String -}}
+    {{- if or (not $invoicePdfSucceeded) (not $invoicePdfBase64) -}}
+        {{- $validationError = printf "Invoice PDF generation failed (%s)." (or $invoicePdfErrorCode "PDF_OUTPUT_FAILED") -}}
+        {{- if $invoicePdfErrorMessage -}}
+            {{- $validationError = printf "%s %s" $validationError $invoicePdfErrorMessage -}}
+        {{- end -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $safeInvoiceNumber := or $invoiceNumber $invoiceID -}}
+{{- $safeInvoiceNumber = replaceAll $safeInvoiceNumber "/" "-" -}}
+{{- $safeInvoiceNumber = replaceAll $safeInvoiceNumber ":" "-" -}}
+{{- $safeInvoiceNumber = replaceAll $safeInvoiceNumber "?" "-" -}}
+{{- $invoiceFilename := printf "arve_%s.pdf" $safeInvoiceNumber -}}
+{{- $waybillFilename := printf "saateleht_%s.pdf" $safeInvoiceNumber -}}
+
+{{- $messageJson := "{}" -}}
+{{- if not $validationError -}}
+    {{- $contactsJson := "[]" -}}
+    {{- $contactsJson = jsonSet $contactsJson "0.address" $recipientEmail -}}
+    {{- $contactsJson = jsonSet $contactsJson "0.name" $customerName -}}
+    {{- $contactsJson = jsonSet $contactsJson "0.type" "to" -}}
+    {{- $contactsJson = jsonSet $contactsJson "1.address" $senderMailbox -}}
+    {{- $contactsJson = jsonSet $contactsJson "1.name" $senderName -}}
+    {{- $contactsJson = jsonSet $contactsJson "1.type" "from" -}}
+    {{- if $replyToEmail -}}
+        {{- $contactsJson = jsonSet $contactsJson "2.address" $replyToEmail -}}
+        {{- $contactsJson = jsonSet $contactsJson "2.name" $senderName -}}
+        {{- $contactsJson = jsonSet $contactsJson "2.type" "reply-to" -}}
+    {{- end -}}
+
+    {{- $bodiesJson := "[]" -}}
+    {{- $bodiesJson = jsonSet $bodiesJson "0.contentType" "text/plain" -}}
+    {{- $bodiesJson = jsonSet $bodiesJson "0.content" (encode $message "base64") -}}
+
+    {{- $filesJson := "[]" -}}
+    {{- $filesJson = jsonSet $filesJson "0.contentType" "application/pdf" -}}
+    {{- $filesJson = jsonSet $filesJson "0.disposition" "attachment" -}}
+    {{- $filesJson = jsonSet $filesJson "0.filename" $invoiceFilename -}}
+    {{- $filesJson = jsonSet $filesJson "0.content" $invoicePdfBase64 -}}
+    {{- $filesJson = jsonSet $filesJson "1.contentType" "application/pdf" -}}
+    {{- $filesJson = jsonSet $filesJson "1.disposition" "attachment" -}}
+    {{- $filesJson = jsonSet $filesJson "1.filename" $waybillFilename -}}
+    {{- $filesJson = jsonSet $filesJson "1.content" $waybillPdfBase64 -}}
+
+    {{- $messageJson = jsonSet $messageJson "type" "email" -}}
+    {{- $messageJson = jsonSet $messageJson "subject" $subject -}}
+    {{- $messageJson = jsonSet $messageJson "mailbox" $senderMailbox -}}
+    {{- $messageJson = jsonSet $messageJson "uniqueKey" $uniqueKey -}}
+    {{- $messageJson = jsonSetObj $messageJson "contacts" $contactsJson -}}
+    {{- $messageJson = jsonSetObj $messageJson "bodies" $bodiesJson -}}
+    {{- $messageJson = jsonSetObj $messageJson "files" $filesJson -}}
+    {{- if $customerID -}}
+        {{- $relationsJson := "[]" -}}
+        {{- $relationsJson = jsonSet $relationsJson "0.type" "erply-cust" -}}
+        {{- $relationsJson = jsonSet $relationsJson "0.relationId" $customerID -}}
+        {{- $messageJson = jsonSetObj $messageJson "relations" $relationsJson -}}
+    {{- end -}}
+{{- end -}}
+
+{{- if or (not $emsApiBaseUrl) (eq $emsApiBaseUrl "<nil>") -}}
+    {{- $emsApiBaseUrl = "https://api-ems-eu.erply.com/" -}}
+{{- end -}}
+{{- if not (endsStr $emsApiBaseUrl "/") -}}
+    {{- $emsApiBaseUrl = printf "%s/" $emsApiBaseUrl -}}
+{{- end -}}
+{{- $sendEndpoint := printf "%sapi/v2/message" $emsApiBaseUrl -}}
+{{- $sendResponse := "" | dataLoad -}}
+{{- $sendError := "" -}}
+{{- $sendHttpCode := "" -}}
+{{- if not $validationError -}}
+    {{- $sendEmail := mkMap
+        "CustomApi.Api.Post.sendKoondEmail" $sendEndpoint
+        "CustomApi.Api.Header.sendKoondEmail.<-clientCode" "Session.clientCode"
+        "CustomApi.Api.Header.sendKoondEmail.<-sessionKey" "Session.sessionKey"
+        "CustomApi.Api.Header.sendKoondEmail.Accept" "application/json"
+        "CustomApi.Api.Header.sendKoondEmail.Content-Type" "application/json"
+        "CustomApi.Api.Json.sendKoondEmail.json." $messageJson
+    -}}
+    {{- $sendCalls := .Tools.AppData.Fetch $sendEmail -}}
+    {{- $sendResponse = $sendCalls.CustomApi.sendKoondEmail.Response -}}
+    {{- $sendError = $sendCalls.CustomApi.sendKoondEmail.Error -}}
+    {{- $sendHttpCode = toString $sendCalls.CustomApi.sendKoondEmail.ResponseHttpCode -}}
+    {{- if eq $sendHttpCode "<nil>" -}}{{- $sendHttpCode = "" -}}{{- end -}}
+{{- end -}}
+
+{{- $sendSucceeded := or (eq $sendHttpCode "200") (eq $sendHttpCode "201") -}}
+{{- $errorMessage := $validationError -}}
+{{- if and (not $sendSucceeded) (not $errorMessage) -}}
+    {{- $errorMessage = or
+        ($sendResponse.Get "message").String
+        ($sendResponse.Get "error.message").String
+        ($sendResponse.Get "error").String
+        ($sendResponse.Get "errors.0.message").String
+        (toString $sendError)
+    -}}
+    {{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "" -}}{{- end -}}
+    {{- if not $errorMessage -}}
+        {{- $errorMessage = printf "EMS returned HTTP %s." (or $sendHttpCode "unknown") -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $duplicate := and (not $sendSucceeded) (not $validationError) (containsStr $errorMessage "duplicate uniqueKey") -}}
+{{- $existingMessageFound := false -}}
+{{- $messageID := ($sendResponse.Get "id").String -}}
+{{- $deliveryState := "" -}}
+{{- $deliveryError := "" -}}
+{{- if $duplicate -}}
+    {{- $lookupMessage := mkMap
+        "CustomApi.Api.Get.findKoondEmail" $sendEndpoint
+        "CustomApi.Api.Query.findKoondEmail.msgUniqueKey" $uniqueKey
+        "CustomApi.Api.Header.findKoondEmail.<-clientCode" "Session.clientCode"
+        "CustomApi.Api.Header.findKoondEmail.<-sessionKey" "Session.sessionKey"
+        "CustomApi.Api.Header.findKoondEmail.Accept" "application/json"
+    -}}
+    {{- $lookupCalls := .Tools.AppData.Fetch $lookupMessage -}}
+    {{- if eq (toString $lookupCalls.CustomApi.findKoondEmail.ResponseHttpCode) "200" -}}
+        {{- $lookupResponse := $lookupCalls.CustomApi.findKoondEmail.Response -}}
+        {{- $existingMessage := $lookupResponse.Get "0" -}}
+        {{- if and (eq (len $lookupResponse.Array) 1) (eq ($existingMessage.Get "uniqueKey").String $uniqueKey) -}}
+            {{- $existingMessageFound = true -}}
+            {{- $messageID = ($existingMessage.Get "id").String -}}
+            {{- $deliveryState = ($existingMessage.Get "deliveryState").String -}}
+            {{- $deliveryError = ($existingMessage.Get "error").String -}}
+        {{- end -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $sentAt := "" -}}
+{{- $sentAtSaveError := "" -}}
+{{- $sentAtSaveErrorCode := "" -}}
+{{- if $sendSucceeded -}}
+    {{- $sentAt = toString serverTime -}}
+    {{- $saveSentAt := mkMap
+        "ErplyApi.Api.Post.saveKoondEmailSentAt" "saveSalesDocument"
+        "ErplyApi.Api.PostParam.saveKoondEmailSentAt.id" $invoiceID
+        "ErplyApi.Api.PostParam.saveKoondEmailSentAt.attributeName1" "client_signature_koond_email_sent_at"
+        "ErplyApi.Api.PostParam.saveKoondEmailSentAt.attributeType1" "int"
+        "ErplyApi.Api.PostParam.saveKoondEmailSentAt.attributeValue1" $sentAt
+    -}}
+    {{- $sentAtSaveCalls := .Tools.AppData.Fetch $saveSentAt -}}
+    {{- $sentAtSaveResponse := $sentAtSaveCalls.ErplyApi.saveKoondEmailSentAt.Response -}}
+    {{- $sentAtSaveError = toString $sentAtSaveCalls.ErplyApi.saveKoondEmailSentAt.Error -}}
+    {{- if eq $sentAtSaveError "<nil>" -}}{{- $sentAtSaveError = "" -}}{{- end -}}
+    {{- $sentAtSaveErrorCode = ($sentAtSaveResponse.Get "status.errorCode").String -}}
+    {{- if and $sentAtSaveErrorCode (ne $sentAtSaveErrorCode "0") -}}
+        {{- $sentAtSaveError = or
+            ($sentAtSaveResponse.Get "status.errorField").String
+            ($sentAtSaveResponse.Get "status.message").String
+            $sentAtSaveError
+            "Could not save the email sent time on the consolidated invoice."
+        -}}
+    {{- end -}}
+{{- end -}}
+{{- $ok := "0" -}}
+{{- if $sendSucceeded -}}{{- $ok = "1" -}}{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "error" $errorMessage
+    "httpCode" $sendHttpCode
+    "messageID" $messageID
+    "duplicate" $duplicate
+    "existingMessageFound" $existingMessageFound
+    "deliveryState" $deliveryState
+    "deliveryError" $deliveryError
+    "sentAt" $sentAt
+    "sentAtSaveError" $sentAtSaveError
+    "sentAtSaveErrorCode" $sentAtSaveErrorCode
+    "requestID" $requestID
+    "invoiceID" $invoiceID
+    "invoiceTemplateID" $invoiceTemplateID
+    "invoicePdfErrorCode" $invoicePdfErrorCode
+    "invoicePdfErrorMessage" $invoicePdfErrorMessage
+    "waybillFdrKey" $waybillFdrKey
+    "waybillStorageError" $waybillStorageError
+    "endpoint" $sendEndpoint
+)) -}}

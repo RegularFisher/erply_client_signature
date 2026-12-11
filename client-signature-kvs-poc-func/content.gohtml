@@ -1,0 +1,39 @@
+{{- $params := .Arg 0 -}}
+{{- $invoiceID := toString $params.invoiceID -}}
+{{- $batchId := printf "client-signature-poc-%s" $invoiceID -}}
+
+{{- $saveTest := mkMap
+    "KvsApi.Api.Post.saveSignaturePoc" "api/v1/dyn-entry/save"
+    "KvsApi.Api.Json.saveSignaturePoc.number.data.ttl" "86400"
+    "KvsApi.Api.Json.saveSignaturePoc.string.data.topicId" "client-signature-poc"
+    "KvsApi.Api.Json.saveSignaturePoc.string.data.batchId" $batchId
+    "KvsApi.Api.Json.saveSignaturePoc.number.data.i1" $invoiceID
+    "KvsApi.Api.Json.saveSignaturePoc.string.data.s1" "POC"
+    "KvsApi.Api.Json.saveSignaturePoc.string.data.s2" (toString serverTime)
+    "KvsApi.Api.Json.saveSignaturePoc.string.data.s3" "GoERP KVS write/read test"
+-}}
+
+{{- $saveCalls := .Tools.AppData.Fetch $saveTest -}}
+{{- $saveResponse := $saveCalls.KvsApi.saveSignaturePoc.Response -}}
+{{- $saveError := $saveCalls.KvsApi.saveSignaturePoc.Error -}}
+
+{{- $getTest := mkMap
+    "KvsApi.Api.Post.getSignaturePoc" "api/v1/dyn-entry/get"
+    "KvsApi.Api.Query.getSignaturePoc.topicId" "client-signature-poc"
+    "KvsApi.Api.Query.getSignaturePoc.recordsOnPage" "1"
+    "KvsApi.Api.Query.getSignaturePoc.batchIds" $batchId
+-}}
+
+{{- $getCalls := .Tools.AppData.Fetch $getTest -}}
+{{- $getResponse := $getCalls.KvsApi.getSignaturePoc.Response -}}
+{{- $getError := $getCalls.KvsApi.getSignaturePoc.Error -}}
+
+{{- .Return (printf "invoiceID: %s\ntopicId: client-signature-poc\nbatchId: %s\nsavedAt: %s\nsaveError: %s\nsaveResponse: %s\nreadError: %s\nreadResponse: %s"
+    $invoiceID
+    $batchId
+    (toString serverTime)
+    (toString $saveError)
+    (toString $saveResponse)
+    (toString $getError)
+    (toString $getResponse)
+) -}}

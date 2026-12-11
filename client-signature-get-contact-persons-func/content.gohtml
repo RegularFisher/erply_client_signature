@@ -1,0 +1,119 @@
+{{- $params := .Arg 0 -}}
+{{- $clientID := toString $params.clientID -}}
+{{- $crmEndpoint := "" -}}
+{{- $crmDirectEndpoint := "" -}}
+{{- $response := "" | dataLoad -}}
+{{- $error := "" -}}
+{{- $directResponse := "" | dataLoad -}}
+{{- $directError := "" -}}
+{{- $legacyResponse := "" | dataLoad -}}
+{{- $legacyError := "" -}}
+{{- $records := "" | dataLoad -}}
+{{- $source := "" -}}
+{{- $logResponse := "" | dataLoad -}}
+{{- $logError := "" -}}
+{{- $loggedCustomerIDs := "" -}}
+
+{{- if $clientID -}}
+    {{- $crmEndpoint = "v1/customers/individuals" -}}
+    {{- $crmDirectEndpoint = printf "v1/customers/individuals?employerIds=%s&take=100&orderBy=fullName&orderByDirection=ASC" $clientID -}}
+    {{- $getContactPersons := mkMap
+        "CRMApi.Api.Get.getContactPersons" $crmEndpoint
+        "CRMApi.Api.Query.getContactPersons.employerIds" $clientID
+        "CRMApi.Api.Query.getContactPersons.take" "100"
+        "CRMApi.Api.Query.getContactPersons.orderBy" "fullName"
+        "CRMApi.Api.Query.getContactPersons.orderByDirection" "ASC"
+    -}}
+
+    {{- $calls := .Tools.AppData.Fetch $getContactPersons -}}
+    {{- $response = $calls.CRMApi.getContactPersons.Response -}}
+    {{- $error = $calls.CRMApi.getContactPersons.Error -}}
+
+    {{- if and $response (not $error) ($response.Get "0.id").String -}}
+        {{- $records = $response -}}
+        {{- $source = "crm" -}}
+    {{- else -}}
+        {{- $getContactPersonsDirect := mkMap
+            "CRMApi.Api.Get.getContactPersonsDirect" $crmDirectEndpoint
+        -}}
+
+        {{- $directCalls := .Tools.AppData.Fetch $getContactPersonsDirect -}}
+        {{- $directResponse = $directCalls.CRMApi.getContactPersonsDirect.Response -}}
+        {{- $directError = $directCalls.CRMApi.getContactPersonsDirect.Error -}}
+
+        {{- if and $directResponse (not $directError) ($directResponse.Get "0.id").String -}}
+            {{- $records = $directResponse -}}
+            {{- $source = "crmDirect" -}}
+        {{- else -}}
+            {{- $getCustomerContacts := mkMap
+                "ErplyApi.Api.Post.getCustomerContacts" "getCustomers"
+                "ErplyApi.Api.PostParam.getCustomerContacts.customerID" $clientID
+                "ErplyApi.Api.PostParam.getCustomerContacts.getContactPersons" "1"
+                "ErplyApi.Api.PostParam.getCustomerContacts.recordsOnPage" "1"
+            -}}
+
+            {{- $legacyCalls := .Tools.AppData.Fetch $getCustomerContacts -}}
+            {{- $legacyResponse = $legacyCalls.ErplyApi.getCustomerContacts.Response -}}
+            {{- $legacyError = $legacyCalls.ErplyApi.getCustomerContacts.Error -}}
+            {{- $records = $legacyResponse.Get "records.0.contactPersons" -}}
+            {{- if or ($records.Get "0.id").String ($records.Get "0.customerID").String ($records.Get "0.contactPersonID").String -}}
+                {{- $source = "getCustomers" -}}
+            {{- end -}}
+        {{- end -}}
+    {{- end -}}
+
+    {{- if or ($records.Get "0.id").String ($records.Get "0.customerID").String ($records.Get "0.contactPersonID").String -}}
+        {{- range $contact := $records.Array -}}
+            {{- $contactID := or ($contact.Get "id").String ($contact.Get "customerID").String ($contact.Get "contactPersonID").String -}}
+            {{- $contactFirstName := ($contact.Get "firstName").String -}}
+            {{- $contactLastName := ($contact.Get "lastName").String -}}
+            {{- $contactEmployerID := or ($contact.Get "employerId").String ($contact.Get "employerID").String -}}
+            {{- $isIndividual := or $contactFirstName $contactLastName -}}
+            {{- $matchesClient := or (not $contactEmployerID) (eq (toString $contactEmployerID) $clientID) -}}
+            {{- if and $contactID $isIndividual $matchesClient -}}
+                {{- if $loggedCustomerIDs -}}
+                    {{- $loggedCustomerIDs = printf "%s,%s" $loggedCustomerIDs $contactID -}}
+                {{- else -}}
+                    {{- $loggedCustomerIDs = $contactID -}}
+                {{- end -}}
+            {{- end -}}
+        {{- end -}}
+        {{- if $loggedCustomerIDs -}}
+            {{- $logProcessing := mkMap
+                "ErplyApi.Api.Post.logProcessingOfCustomerData" "logProcessingOfCustomerData"
+                "ErplyApi.Api.PostParam.logProcessingOfCustomerData.customerIDs" $loggedCustomerIDs
+                "ErplyApi.Api.PostParam.logProcessingOfCustomerData.activityType" "read"
+                "ErplyApi.Api.PostParam.logProcessingOfCustomerData.description" "Client signature app: contact person selection for waybill signing"
+                "ErplyApi.Api.PostParam.logProcessingOfCustomerData.fields" "name,employer"
+            -}}
+
+            {{- $logCalls := .Tools.AppData.Fetch $logProcessing -}}
+            {{- $logResponse = $logCalls.ErplyApi.logProcessingOfCustomerData.Response -}}
+            {{- $logError = $logCalls.ErplyApi.logProcessingOfCustomerData.Error -}}
+        {{- end -}}
+    {{- end -}}
+{{- else -}}
+    {{- $error = "Missing clientID" -}}
+{{- end -}}
+
+{{- $result := mkAnyMap
+    "clientID" $clientID
+    "endpoint" $crmEndpoint
+    "directEndpoint" $crmDirectEndpoint
+    "error" (toString $error)
+    "directError" (toString $directError)
+    "source" $source
+    "legacyError" (toString $legacyError)
+    "legacyRecordsRaw" (toString ($legacyResponse.Get "records.0.contactPersons"))
+    "gdprLoggedCustomerIDs" $loggedCustomerIDs
+    "gdprLogError" (toString $logError)
+    "gdprLogResponse" (toString $logResponse)
+    "recordsRaw" (toString $response)
+    "directRecordsRaw" (toString $directResponse)
+-}}
+
+{{- if or ($records.Get "0.id").String ($records.Get "0.customerID").String ($records.Get "0.contactPersonID").String -}}
+    {{- $result = setAnyMapValue $result "records" $records -}}
+{{- end -}}
+
+{{- .Return (toJson $result) -}}

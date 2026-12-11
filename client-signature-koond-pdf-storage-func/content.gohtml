@@ -1,0 +1,236 @@
+{{- $params := .Arg 0 -}}
+{{- $action := trimSpace (toString $params.action) -}}
+{{- $invoiceID := trimSpace (toString $params.invoiceID) -}}
+{{- $invoiceNumber := trimSpace (toString $params.invoiceNumber) -}}
+{{- $pdfBase64 := trimSpace (toString $params.pdfBase64) -}}
+{{- $fdrKey := trimSpace (toString $params.fdrKey) -}}
+{{- $fdrFilename := trimSpace (toString $params.fdrFilename) -}}
+{{- $fdrStorageDriver := trimSpace (toString $params.fdrStorageDriver) -}}
+{{- $templateID := trimSpace (toString $params.templateID) -}}
+{{- $sourceIDs := trimSpace (toString $params.sourceIDs) -}}
+{{- $signatureState := trimSpace (toString $params.signatureState) -}}
+{{- $customerID := trimSpace (toString $params.customerID) -}}
+
+{{- if or (not $action) (eq $action "<nil>") -}}{{- $action = "load" -}}{{- end -}}
+{{- if eq $invoiceID "<nil>" -}}{{- $invoiceID = "" -}}{{- end -}}
+{{- if eq $invoiceNumber "<nil>" -}}{{- $invoiceNumber = "" -}}{{- end -}}
+{{- if eq $pdfBase64 "<nil>" -}}{{- $pdfBase64 = "" -}}{{- end -}}
+{{- if eq $fdrKey "<nil>" -}}{{- $fdrKey = "" -}}{{- end -}}
+{{- if eq $fdrFilename "<nil>" -}}{{- $fdrFilename = "" -}}{{- end -}}
+{{- if or (not $fdrStorageDriver) (eq $fdrStorageDriver "<nil>") -}}{{- $fdrStorageDriver = "S3" -}}{{- end -}}
+{{- if eq $templateID "<nil>" -}}{{- $templateID = "" -}}{{- end -}}
+{{- if eq $sourceIDs "<nil>" -}}{{- $sourceIDs = "" -}}{{- end -}}
+{{- if eq $signatureState "<nil>" -}}{{- $signatureState = "" -}}{{- end -}}
+{{- if eq $customerID "<nil>" -}}{{- $customerID = "" -}}{{- end -}}
+{{- if containsStr $pdfBase64 "data:application/pdf;base64," -}}
+    {{- $pdfBase64 = replaceAll $pdfBase64 "data:application/pdf;base64," "" -}}
+{{- end -}}
+
+{{- $fdrBaseUrl := "https://api-fdr-eu.erply.com/" -}}
+{{- $fdrSecurityKey := "CHANGE_THIS_FDR_SECURITY_KEY_32X" -}}
+{{- $timestamp := toString serverTime -}}
+{{- $errorMessage := "" -}}
+{{- $fdrResponse := "" | dataLoad -}}
+{{- $fdrError := "" -}}
+{{- $attributeResponse := "" | dataLoad -}}
+{{- $attributeError := "" -}}
+{{- $attributeErrorCode := "" -}}
+{{- $readBackKey := "" -}}
+{{- $createdAt := "" -}}
+{{- $storedTemplateID := $templateID -}}
+{{- $storedSourceIDs := $sourceIDs -}}
+{{- $storedSignatureState := $signatureState -}}
+{{- $storedCustomerID := $customerID -}}
+
+{{- if eq $action "save" -}}
+    {{- if not $invoiceID -}}
+        {{- $errorMessage = "Consolidated invoice ID is missing." -}}
+    {{- else if not $customerID -}}
+        {{- $errorMessage = "Consolidated invoice customer ID is missing." -}}
+    {{- else if not $pdfBase64 -}}
+        {{- $errorMessage = "Combined waybill PDF is missing." -}}
+    {{- end -}}
+
+    {{- if not $errorMessage -}}
+        {{- $safeInvoiceNumber := or $invoiceNumber $invoiceID -}}
+        {{- $safeInvoiceNumber = replaceAll $safeInvoiceNumber "/" "-" -}}
+        {{- $safeInvoiceNumber = replaceAll $safeInvoiceNumber ":" "-" -}}
+        {{- $safeInvoiceNumber = replaceAll $safeInvoiceNumber "?" "-" -}}
+        {{- $fdrFileName := printf "client-signature-koond-waybill-%s-%s" $safeInvoiceNumber $timestamp -}}
+        {{- $fdrEndpoint := printf "%sv1/file/json" $fdrBaseUrl -}}
+        {{- $uploadKoondPdf := mkMap
+            "CustomApi.Api.Post.uploadKoondPdf" $fdrEndpoint
+            "CustomApi.Api.Query.uploadKoondPdf.storageDriver" $fdrStorageDriver
+            "CustomApi.Api.Header.uploadKoondPdf.<-clientCode" "Session.clientCode"
+            "CustomApi.Api.Header.uploadKoondPdf.<-sessionKey" "Session.sessionKey"
+            "CustomApi.Api.Header.uploadKoondPdf.securityKey" $fdrSecurityKey
+            "CustomApi.Api.Header.uploadKoondPdf.Content-Type" "application/json"
+            "CustomApi.Api.Json.uploadKoondPdf.string.name" $fdrFileName
+            "CustomApi.Api.Json.uploadKoondPdf.string.ext" "pdf"
+            "CustomApi.Api.Json.uploadKoondPdf.string.base64Data" $pdfBase64
+        -}}
+        {{- $fdrCalls := .Tools.AppData.Fetch $uploadKoondPdf -}}
+        {{- $fdrResponse = $fdrCalls.CustomApi.uploadKoondPdf.Response -}}
+        {{- $fdrError = $fdrCalls.CustomApi.uploadKoondPdf.Error -}}
+        {{- $fdrKey = ($fdrResponse.Get "key").String -}}
+        {{- $fdrFilename = ($fdrResponse.Get "filename").String -}}
+        {{- if or (and $fdrError (ne (toString $fdrError) "")) (not $fdrKey) -}}
+            {{- $errorMessage = or
+                ($fdrResponse.Get "message").String
+                ($fdrResponse.Get "error.message").String
+                ($fdrResponse.Get "error").String
+                (toString $fdrError)
+                "FDR did not return a file key."
+            -}}
+            {{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "FDR did not return a file key." -}}{{- end -}}
+        {{- end -}}
+    {{- end -}}
+
+    {{- if not $errorMessage -}}
+        {{- $saveAttributes := mkMap
+            "ErplyApi.Api.Post.saveKoondPdfAttributes" "saveSalesDocument"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.id" $invoiceID
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName1" "client_signature_koond_waybill_fdr_key"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType1" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue1" $fdrKey
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName2" "client_signature_koond_waybill_fdr_filename"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType2" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue2" $fdrFilename
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName3" "client_signature_koond_waybill_fdr_storage_driver"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType3" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue3" $fdrStorageDriver
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName4" "client_signature_koond_waybill_created_at"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType4" "int"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue4" $timestamp
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName5" "client_signature_koond_waybill_template_id"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType5" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue5" $templateID
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName6" "client_signature_koond_waybill_source_ids"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType6" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue6" $sourceIDs
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName7" "client_signature_koond_waybill_status"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType7" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue7" "STORED"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName8" "client_signature_koond_waybill_signature_state"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType8" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue8" $signatureState
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeName9" "client_signature_koond_waybill_customer_id"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeType9" "text"
+            "ErplyApi.Api.PostParam.saveKoondPdfAttributes.attributeValue9" $customerID
+        -}}
+        {{- $attributeCalls := .Tools.AppData.Fetch $saveAttributes -}}
+        {{- $attributeResponse = $attributeCalls.ErplyApi.saveKoondPdfAttributes.Response -}}
+        {{- $attributeError = $attributeCalls.ErplyApi.saveKoondPdfAttributes.Error -}}
+        {{- $attributeErrorCode = ($attributeResponse.Get "status.errorCode").String -}}
+        {{- if or (and $attributeError (ne (toString $attributeError) "")) (and $attributeErrorCode (ne $attributeErrorCode "0")) -}}
+            {{- $errorMessage = or
+                ($attributeResponse.Get "status.errorField").String
+                ($attributeResponse.Get "status.message").String
+                (toString $attributeError)
+                "Could not attach the combined waybill PDF to the consolidated invoice."
+            -}}
+            {{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "Could not attach the combined waybill PDF to the consolidated invoice." -}}{{- end -}}
+        {{- end -}}
+    {{- end -}}
+
+    {{- if not $errorMessage -}}
+        {{- $readDocument := mkMap
+            "ErplyApi.Api.Post.readKoondPdfAttributes" "getSalesDocuments"
+            "ErplyApi.Api.PostParam.readKoondPdfAttributes.ids" $invoiceID
+            "ErplyApi.Api.PostParam.readKoondPdfAttributes.recordsOnPage" "1"
+            "ErplyApi.Api.PostParam.readKoondPdfAttributes.getRowsForAllInvoices" "1"
+        -}}
+        {{- $readCalls := .Tools.AppData.Fetch $readDocument -}}
+        {{- $readResponse := $readCalls.ErplyApi.readKoondPdfAttributes.Response -}}
+        {{- $readError := $readCalls.ErplyApi.readKoondPdfAttributes.Error -}}
+        {{- $readBackKey = ($readResponse.Get "records.0.attributes.#(attributeName==client_signature_koond_waybill_fdr_key).attributeValue").String -}}
+        {{- if or (and $readError (ne (toString $readError) "")) (ne $readBackKey $fdrKey) -}}
+            {{- $errorMessage = or (toString $readError) "The saved PDF reference could not be verified on the consolidated invoice." -}}
+            {{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "The saved PDF reference could not be verified on the consolidated invoice." -}}{{- end -}}
+        {{- end -}}
+    {{- end -}}
+    {{- $createdAt = $timestamp -}}
+{{- else -}}
+    {{- if and (not $fdrKey) $invoiceID -}}
+        {{- $getDocument := mkMap
+            "ErplyApi.Api.Post.getKoondPdfDocument" "getSalesDocuments"
+            "ErplyApi.Api.PostParam.getKoondPdfDocument.ids" $invoiceID
+            "ErplyApi.Api.PostParam.getKoondPdfDocument.recordsOnPage" "1"
+            "ErplyApi.Api.PostParam.getKoondPdfDocument.getRowsForAllInvoices" "1"
+        -}}
+        {{- $documentCalls := .Tools.AppData.Fetch $getDocument -}}
+        {{- $documentResponse := $documentCalls.ErplyApi.getKoondPdfDocument.Response -}}
+        {{- $documentError := $documentCalls.ErplyApi.getKoondPdfDocument.Error -}}
+        {{- $documentRecord := $documentResponse.Get "records.0" -}}
+        {{- $fdrKey = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_fdr_key).attributeValue").String -}}
+        {{- $fdrFilename = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_fdr_filename).attributeValue").String -}}
+        {{- $storedDriver := ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_fdr_storage_driver).attributeValue").String -}}
+        {{- if $storedDriver -}}{{- $fdrStorageDriver = $storedDriver -}}{{- end -}}
+        {{- $createdAt = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_created_at).attributeValue").String -}}
+        {{- $storedTemplateID = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_template_id).attributeValue").String -}}
+        {{- $storedSourceIDs = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_source_ids).attributeValue").String -}}
+        {{- $storedSignatureState = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_signature_state).attributeValue").String -}}
+        {{- $storedCustomerID = ($documentRecord.Get "attributes.#(attributeName==client_signature_koond_waybill_customer_id).attributeValue").String -}}
+        {{- if and $documentError (ne (toString $documentError) "") -}}
+            {{- $errorMessage = toString $documentError -}}
+        {{- end -}}
+    {{- end -}}
+
+    {{- if and (not $errorMessage) (not $fdrKey) -}}
+        {{- $errorMessage = "No saved consolidated waybill PDF was found." -}}
+    {{- end -}}
+    {{- if not $errorMessage -}}
+        {{- $fdrDataEndpoint := printf "%sv1/file/%s/data" $fdrBaseUrl $fdrKey -}}
+        {{- $getKoondPdf := mkMap
+            "CustomApi.Api.Get.getKoondPdf" $fdrDataEndpoint
+            "CustomApi.Api.Query.getKoondPdf.storageDriver" $fdrStorageDriver
+            "CustomApi.Api.Header.getKoondPdf.<-clientCode" "Session.clientCode"
+            "CustomApi.Api.Header.getKoondPdf.<-sessionKey" "Session.sessionKey"
+            "CustomApi.Api.Header.getKoondPdf.securityKey" $fdrSecurityKey
+        -}}
+        {{- $fdrCalls := .Tools.AppData.Fetch $getKoondPdf -}}
+        {{- $fdrResponse = $fdrCalls.CustomApi.getKoondPdf.Response -}}
+        {{- $fdrError = $fdrCalls.CustomApi.getKoondPdf.Error -}}
+        {{- $pdfBase64 = or
+            ($fdrResponse.Get "data").String
+            ($fdrResponse.Get "base64Data").String
+            ($fdrResponse.Get "file.data").String
+            ($fdrResponse.Get "file.base64Data").String
+        -}}
+        {{- if containsStr $pdfBase64 "data:application/pdf;base64," -}}
+            {{- $pdfBase64 = replaceAll $pdfBase64 "data:application/pdf;base64," "" -}}
+        {{- end -}}
+        {{- if or (and $fdrError (ne (toString $fdrError) "")) (not $pdfBase64) -}}
+            {{- $errorMessage = or
+                ($fdrResponse.Get "message").String
+                ($fdrResponse.Get "error.message").String
+                ($fdrResponse.Get "error").String
+                (toString $fdrError)
+                "The saved consolidated waybill PDF could not be loaded."
+            -}}
+            {{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "The saved consolidated waybill PDF could not be loaded." -}}{{- end -}}
+        {{- end -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $ok := "0" -}}
+{{- if not $errorMessage -}}{{- $ok = "1" -}}{{- end -}}
+{{- $responsePdfBase64 := $pdfBase64 -}}
+{{- if eq $action "save" -}}{{- $responsePdfBase64 = "" -}}{{- end -}}
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "action" $action
+    "error" $errorMessage
+    "invoiceID" $invoiceID
+    "fdrKey" $fdrKey
+    "fdrFilename" $fdrFilename
+    "fdrStorageDriver" $fdrStorageDriver
+    "createdAt" $createdAt
+    "templateID" $storedTemplateID
+    "sourceIDs" $storedSourceIDs
+    "signatureState" $storedSignatureState
+    "customerID" $storedCustomerID
+    "pdfBase64" $responsePdfBase64
+    "attributeErrorCode" $attributeErrorCode
+    "attributeReadBackKey" $readBackKey
+)) -}}

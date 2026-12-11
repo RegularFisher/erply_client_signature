@@ -1,0 +1,59 @@
+{{- $params := .Arg 0 -}}
+{{- $recordsOnPage := toString $params.recordsOnPage -}}
+{{- if or (not $recordsOnPage) (eq $recordsOnPage "<nil>") -}}
+    {{- $recordsOnPage = "100" -}}
+{{- end -}}
+{{- $pageNo := toString $params.pageNo -}}
+{{- if or (not $pageNo) (eq $pageNo "<nil>") -}}
+    {{- $pageNo = "1" -}}
+{{- end -}}
+
+{{- $getKoondarved := mkMap
+    "ErplyApi.Api.Post.getSalesDocuments" "getSalesDocuments"
+    "ErplyApi.Api.PostParam.getSalesDocuments.types" "INVOICE"
+    "ErplyApi.Api.PostParam.getSalesDocuments.confirmed" "1"
+    "ErplyApi.Api.PostParam.getSalesDocuments.getCustomerInformation" "1"
+    "ErplyApi.Api.PostParam.getSalesDocuments.orderBy" "dateAndNumber"
+    "ErplyApi.Api.PostParam.getSalesDocuments.orderByDir" "desc"
+    "ErplyApi.Api.PostParam.getSalesDocuments.recordsOnPage" $recordsOnPage
+    "ErplyApi.Api.PostParam.getSalesDocuments.pageNo" $pageNo
+-}}
+
+{{- if $params.ids -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.ids" (toString $params.ids) -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.getRowsForAllInvoices" "1" -}}
+{{- end -}}
+
+{{- if $params.customerID -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.clientID" (toString $params.customerID) -}}
+{{- end -}}
+
+{{- if and $params.clientName (not $params.customerID) -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.clientName" (toString $params.clientName) -}}
+{{- end -}}
+
+{{- if $params.number -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.number" (toString $params.number) -}}
+{{- end -}}
+
+{{- if $params.dateFrom -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.dateFrom" (toString $params.dateFrom) -}}
+{{- end -}}
+
+{{- if $params.dateTo -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.dateTo" (toString $params.dateTo) -}}
+{{- end -}}
+
+{{- if $params.warehouseID -}}
+    {{- $getKoondarved = setMapValue $getKoondarved "ErplyApi.Api.PostParam.getSalesDocuments.warehouseID" (toString $params.warehouseID) -}}
+{{- end -}}
+
+{{- $calls := .Tools.AppData.Fetch $getKoondarved -}}
+{{- $response := $calls.ErplyApi.getSalesDocuments.Response -}}
+{{- $error := $calls.ErplyApi.getSalesDocuments.Error -}}
+
+{{- if and $error (ne (toString $error) "") -}}
+    {{- $response = setAnyMapValue (mkAnyMap) "error" (toString $error) -}}
+{{- end -}}
+
+{{- .Return $response -}}

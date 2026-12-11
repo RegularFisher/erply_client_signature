@@ -1,0 +1,46 @@
+{{- $topicId := "client-signature-display-session" -}}
+{{- $batchId := "active" -}}
+
+{{- $getSession := mkMap
+    "KvsApi.Api.Post.getDisplaySession" "api/v1/dyn-entry/get"
+    "KvsApi.Api.Query.getDisplaySession.topicId" $topicId
+    "KvsApi.Api.Query.getDisplaySession.recordsOnPage" "1"
+    "KvsApi.Api.Query.getDisplaySession.batchIds" $batchId
+-}}
+
+{{- $calls := .Tools.AppData.Fetch $getSession -}}
+{{- $response := $calls.KvsApi.getDisplaySession.Response -}}
+{{- $error := $calls.KvsApi.getDisplaySession.Error -}}
+{{- $record := $response.Get "data.0" -}}
+{{- $status := or ($record.Get "s1").String "IDLE" -}}
+{{- $invoiceID := ($record.Get "i1").String -}}
+{{- $customerID := ($record.Get "j1.customerID").String -}}
+{{- $contactPersonID := ($record.Get "j1.contactPersonID").String -}}
+{{- $contactFirstName := ($record.Get "j1.contactFirstName").String -}}
+{{- $contactLastName := ($record.Get "j1.contactLastName").String -}}
+{{- if eq $status "IDLE" -}}
+    {{- $invoiceID = "" -}}
+    {{- $customerID = "" -}}
+    {{- $contactPersonID = "" -}}
+    {{- $contactFirstName = "" -}}
+    {{- $contactLastName = "" -}}
+{{- end -}}
+
+{{- $ok := "1" -}}
+{{- if and $error (ne (toString $error) "") -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "topicId" $topicId
+    "batchId" $batchId
+    "status" $status
+    "invoiceID" $invoiceID
+    "customerID" $customerID
+    "contactPersonID" $contactPersonID
+    "contactFirstName" $contactFirstName
+    "contactLastName" $contactLastName
+    "updatedAt" (toString ($record.Get "s2"))
+    "error" (toString $error)
+)) -}}

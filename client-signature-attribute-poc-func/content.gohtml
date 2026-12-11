@@ -1,0 +1,36 @@
+{{- $params := .Arg 0 -}}
+{{- $invoiceID := toString $params.invoiceID -}}
+{{- $timestamp := toString serverTime -}}
+
+{{- $saveAttribute := mkMap
+    "ErplyApi.Api.Post.saveSalesDocument" "saveSalesDocument"
+    "ErplyApi.Api.PostParam.saveSalesDocument.id" $invoiceID
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeName1" "client_signature_poc"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeType1" "text"
+    "ErplyApi.Api.PostParam.saveSalesDocument.attributeValue1" $timestamp
+-}}
+
+{{- $saveCalls := .Tools.AppData.Fetch $saveAttribute -}}
+{{- $saveResponse := $saveCalls.ErplyApi.saveSalesDocument.Response -}}
+{{- $saveError := $saveCalls.ErplyApi.saveSalesDocument.Error -}}
+
+{{- $readBack := mkMap
+    "ErplyApi.Api.Post.getSalesDocuments" "getSalesDocuments"
+    "ErplyApi.Api.PostParam.getSalesDocuments.ids" $invoiceID
+    "ErplyApi.Api.PostParam.getSalesDocuments.getRowsForAllInvoices" "1"
+-}}
+
+{{- $readCalls := .Tools.AppData.Fetch $readBack -}}
+{{- $readResponse := $readCalls.ErplyApi.getSalesDocuments.Response -}}
+{{- $readError := $readCalls.ErplyApi.getSalesDocuments.Error -}}
+{{- $attributeValue := $readResponse.Get "records.0.attributes.#(attributeName==client_signature_poc).attributeValue" -}}
+
+{{- .Return (printf "targetDocumentId: %s\nsaveSalesDocumentUpdateParam: id\nattributeName: client_signature_poc\nattributeValueWritten: %s\nsaveError: %s\nsaveResponse: %s\nreadError: %s\nattributeValueReadBack: %s\nreadResponse: %s"
+    $invoiceID
+    $timestamp
+    (toString $saveError)
+    (toString $saveResponse)
+    (toString $readError)
+    (toString $attributeValue)
+    (toString $readResponse)
+) -}}

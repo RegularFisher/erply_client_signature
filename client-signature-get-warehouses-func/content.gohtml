@@ -1,0 +1,19 @@
+{{- $params := .Arg 0 -}}
+{{- $lang := toString $params.lang -}}
+{{- if or (not $lang) (eq $lang "<nil>") -}}
+    {{- $lang = "est" -}}
+{{- end -}}
+
+{{- $getWarehouses := mkMap
+    "ErplyApi.Api.Post.getWarehouses" "getWarehouses"
+    "ErplyApi.Api.PostParam.getWarehouses.lang" $lang
+-}}
+{{- $calls := .Tools.AppData.Fetch $getWarehouses -}}
+{{- $response := $calls.ErplyApi.getWarehouses.Response -}}
+{{- $error := $calls.ErplyApi.getWarehouses.Error -}}
+
+{{- if and $error (ne (toString $error) "") -}}
+    {{- $response = setAnyMapValue (mkAnyMap) "error" (toString $error) -}}
+{{- end -}}
+
+{{- .Return $response -}}

@@ -1,0 +1,28 @@
+{{- $params := .Arg 0 -}}
+{{- $topicId := or (toString $params.topicId) "client-signatures" -}}
+{{- $batchId := toString $params.batchId -}}
+
+{{- $getSignature := mkMap
+    "KvsApi.Api.Post.getSignature" "api/v1/dyn-entry/get"
+    "KvsApi.Api.Query.getSignature.topicId" $topicId
+    "KvsApi.Api.Query.getSignature.recordsOnPage" "1"
+    "KvsApi.Api.Query.getSignature.batchIds" $batchId
+-}}
+
+{{- $calls := .Tools.AppData.Fetch $getSignature -}}
+{{- $response := $calls.KvsApi.getSignature.Response -}}
+{{- $error := $calls.KvsApi.getSignature.Error -}}
+{{- $signatureDataUrl := $response.Get "data.0.j1.signatureDataUrl" -}}
+
+{{- $ok := "1" -}}
+{{- if or (and $error (ne (toString $error) "")) (not $signatureDataUrl.Exists) -}}
+    {{- $ok = "0" -}}
+{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "topicId" $topicId
+    "batchId" $batchId
+    "error" (toString $error)
+    "signatureDataUrl" (toString $signatureDataUrl)
+)) -}}

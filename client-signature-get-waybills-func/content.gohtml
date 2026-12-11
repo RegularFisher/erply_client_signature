@@ -1,0 +1,49 @@
+{{- $params := .Arg 0 -}}
+{{- $orderByDir := toString $params.orderByDir -}}
+{{- if or (not $orderByDir) (eq $orderByDir "<nil>") -}}
+    {{- $orderByDir = "desc" -}}
+{{- end -}}
+
+{{- $getWaybills := mkMap
+    "ErplyApi.Api.Post.getSalesDocuments" "getSalesDocuments"
+    "ErplyApi.Api.PostParam.getSalesDocuments.types" "WAYBILL,INVWAYBILL"
+    "ErplyApi.Api.PostParam.getSalesDocuments.orderByDir" $orderByDir
+    "ErplyApi.Api.PostParam.getSalesDocuments.confirmed" "1"
+    "ErplyApi.Api.PostParam.getSalesDocuments.getRowsForAllInvoices" "1"
+    "ErplyApi.Api.PostParam.getSalesDocuments.recordsOnPage" (toString $params.recordsOnPage)
+    "ErplyApi.Api.PostParam.getSalesDocuments.pageNo" (toString $params.pageNo)
+-}}
+
+{{- if $params.orderBy -}}
+    {{- $getWaybills = setMapValue $getWaybills "ErplyApi.Api.PostParam.getSalesDocuments.orderBy" (toString $params.orderBy) -}}
+{{- end -}}
+
+{{- if $params.customerID -}}
+    {{- $getWaybills = setMapValue $getWaybills "ErplyApi.Api.PostParam.getSalesDocuments.clientID" (toString $params.customerID) -}}
+{{- end -}}
+
+{{- if $params.warehouseID -}}
+    {{- $getWaybills = setMapValue $getWaybills "ErplyApi.Api.PostParam.getSalesDocuments.warehouseID" (toString $params.warehouseID) -}}
+{{- end -}}
+
+{{- if and $params.clientName (not $params.customerID) -}}
+    {{- $getWaybills = setMapValue $getWaybills "ErplyApi.Api.PostParam.getSalesDocuments.clientName" (toString $params.clientName) -}}
+{{- end -}}
+
+{{- if $params.number -}}
+    {{- $getWaybills = setMapValue $getWaybills "ErplyApi.Api.PostParam.getSalesDocuments.number" (toString $params.number) -}}
+{{- end -}}
+
+{{- if $params.ids -}}
+    {{- $getWaybills = setMapValue $getWaybills "ErplyApi.Api.PostParam.getSalesDocuments.ids" (toString $params.ids) -}}
+{{- end -}}
+
+{{- $calls := .Tools.AppData.Fetch $getWaybills -}}
+{{- $response := $calls.ErplyApi.getSalesDocuments.Response -}}
+{{- $error := $calls.ErplyApi.getSalesDocuments.Error -}}
+
+{{- if and $error (ne (toString $error) "") -}}
+    {{- $response = setAnyMapValue (mkAnyMap) "error" (toString $error) -}}
+{{- end -}}
+
+{{- .Return $response -}}

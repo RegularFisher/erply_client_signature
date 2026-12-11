@@ -1,0 +1,48 @@
+{{- $params := .Arg 0 -}}
+{{- $emsApiBaseUrl := trimSpace (toString $params.emsApiBaseUrl) -}}
+{{- if or (not $emsApiBaseUrl) (eq $emsApiBaseUrl "<nil>") -}}
+    {{- $emsApiBaseUrl = "https://api-ems-eu.erply.com/" -}}
+{{- end -}}
+{{- if not (endsStr $emsApiBaseUrl "/") -}}
+    {{- $emsApiBaseUrl = printf "%s/" $emsApiBaseUrl -}}
+{{- end -}}
+{{- $mailboxesEndpoint := printf "%sapi/v2/mailbox" $emsApiBaseUrl -}}
+
+{{- $getMailboxes := mkMap
+    "CustomApi.Api.Get.getEmailMailboxes" $mailboxesEndpoint
+    "CustomApi.Api.Query.getEmailMailboxes.mailboxIsPrimary" "true"
+    "CustomApi.Api.Query.getEmailMailboxes.sort" "-id"
+    "CustomApi.Api.Header.getEmailMailboxes.<-clientCode" "Session.clientCode"
+    "CustomApi.Api.Header.getEmailMailboxes.<-sessionKey" "Session.sessionKey"
+    "CustomApi.Api.Header.getEmailMailboxes.Accept" "application/json"
+-}}
+{{- $mailboxCalls := .Tools.AppData.Fetch $getMailboxes -}}
+{{- $mailboxResponse := $mailboxCalls.CustomApi.getEmailMailboxes.Response -}}
+{{- $mailboxError := $mailboxCalls.CustomApi.getEmailMailboxes.Error -}}
+{{- $mailboxHttpCode := toString $mailboxCalls.CustomApi.getEmailMailboxes.ResponseHttpCode -}}
+{{- if eq $mailboxHttpCode "<nil>" -}}{{- $mailboxHttpCode = "" -}}{{- end -}}
+
+{{- $recordsRaw := $mailboxResponse.Raw -}}
+{{- if or (not $recordsRaw) (eq $recordsRaw "null") -}}
+    {{- $recordsRaw = "[]" -}}
+{{- end -}}
+{{- $errorMessage := or
+    ($mailboxResponse.Get "message").String
+    ($mailboxResponse.Get "error.message").String
+    ($mailboxResponse.Get "error").String
+    (toString $mailboxError)
+-}}
+{{- if eq $errorMessage "<nil>" -}}{{- $errorMessage = "" -}}{{- end -}}
+{{- if and (not $errorMessage) $mailboxHttpCode (ne $mailboxHttpCode "200") -}}
+    {{- $errorMessage = printf "EMS returned HTTP %s while loading mailboxes." $mailboxHttpCode -}}
+{{- end -}}
+{{- $ok := "0" -}}
+{{- if eq $mailboxHttpCode "200" -}}{{- $ok = "1" -}}{{- end -}}
+
+{{- .Return (toJson (mkAnyMap
+    "ok" $ok
+    "recordsRaw" $recordsRaw
+    "httpCode" $mailboxHttpCode
+    "error" $errorMessage
+    "endpoint" $mailboxesEndpoint
+)) -}}
